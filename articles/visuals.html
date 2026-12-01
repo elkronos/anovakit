@@ -492,11 +492,11 @@ loop over many responses, turn them off:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>with_plots <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/serialize.html" class="external-link">serialize</a></span><span class="op">(</span><span class="va">fits</span><span class="op">$</span><span class="va">manova</span>, <span class="cn">NULL</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  without <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/serialize.html" class="external-link">serialize</a></span><span class="op">(</span><span class="va">quick</span>, <span class="cn">NULL</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt; with_plots    without </span></span>
-<span><span class="co">#&gt;   24572810     144302</span></span>
+<span><span class="co">#&gt;   24176174     144302</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">quick</span><span class="op">)</span></span>
 <span><span class="co">#&gt; This fit holds no plots (it was called with plots = FALSE).</span></span></code></pre></div>
 <p>The tables are unchanged, the time spent building the plots is saved,
-and without its ten plots the MANOVA fit is 170 times smaller when
+and without its ten plots the MANOVA fit is 168 times smaller when
 saved. <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> on such a fit says why it has nothing to
 return.</p>
 </div>

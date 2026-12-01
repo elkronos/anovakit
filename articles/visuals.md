@@ -524,13 +524,13 @@ identical(quick$multivariate, fits$manova$multivariate)
 c(with_plots = length(serialize(fits$manova, NULL)),
   without = length(serialize(quick, NULL)))
 #> with_plots    without 
-#>   24572810     144302
+#>   24176174     144302
 plot(quick)
 #> This fit holds no plots (it was called with plots = FALSE).
 ```
 
 The tables are unchanged, the time spent building the plots is saved,
-and without its ten plots the MANOVA fit is 170 times smaller when
+and without its ten plots the MANOVA fit is 168 times smaller when
 saved. [`plot()`](https://rdrr.io/r/graphics/plot.default.html) on such
 a fit says why it has nothing to return.
 
