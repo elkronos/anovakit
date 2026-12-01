@@ -21,7 +21,7 @@ Description: Provides a consistent set of wrappers around the analysis of
     and returns 'ggplot2' objects rather than drawing them. All eight
     functions share one argument convention and return one S3 class with
     print(), summary() and plot() methods.
-License: GPL-3
+License: GPL (>= 3)
 Encoding: UTF-8
 Language: en-GB
 Depends: R (>= 4.1.0)

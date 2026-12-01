@@ -12,3 +12,4 @@
 ^.*\.tar\.gz$
 ^vignettes/articles$
 ^pkgdown$
+^LICENSE\.md$
