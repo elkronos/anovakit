@@ -186,7 +186,7 @@ anova_kw <- function(data, response, groups,
   prep <- .prepare_frame(data, c(response, groups), factors = groups,
                          keep_all = FALSE, keep_infinite = response)
   d <- prep$data
-  notes <- prep$notes
+  notes <- c(prep$notes, .lost_cell_note(data, d, groups))
   .check_groups(d, groups, min_levels = 1L, min_n = 1L)
 
   added <- .add_cell(d, groups)
@@ -333,11 +333,13 @@ anova_kw <- function(data, response, groups,
 #' Adjacent distinct values within 64 units in the last place of each other
 #' are almost always one value computed two ways (0.1 + 0.2 and 0.3 are one
 #' unit apart), not two measurements: continuous data would need millions of
-#' observations to produce such a gap by chance.
+#' observations to produce such a gap by chance. Whole numbers below 2^53 are
+#' exact, so neighbouring ones (microsecond timestamps, say) are not that.
 #' @noRd
 .has_near_ties <- function(x) {
   u <- sort(unique(x[is.finite(x)]))
   if (length(u) < 2L) return(FALSE)
+  if (all(abs(u) < 2^53) && all(u == round(u))) return(FALSE)
   gap <- diff(u)
   scale <- pmax(abs(u[-1L]), abs(u[-length(u)]))
   any(gap <= 64 * .Machine$double.eps * scale)

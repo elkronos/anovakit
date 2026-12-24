@@ -468,14 +468,27 @@
 #' regardless, so this has to be checked explicitly rather than inferred from
 #' the fit.
 #'
-#' The check is made on the fitted linear predictor of each distinct cell of
-#' the design, not on the coefficients. A coefficient depends on the coding: under
+#' The check is made on the fitted mean of each cell of the design, not on the
+#' coefficients. A coefficient depends on the coding: under
 #' sum-to-zero contrasts the divergence of one homogeneous level is spread
 #' across the intercept and every deviation coefficient, none of which need
-#' look extreme on its own. A cell's linear predictor and its standard error do
-#' not depend on the coding. A cell is flagged when its linear predictor has
-#' run away (beyond +/-10 on the logit scale, or below -10 on the log scale)
-#' together with its standard error (above 10). A homogeneous cell of an
+#' look extreme on its own. A cell's fitted mean and its standard error do not
+#' depend on the coding. Both are judged on one scale whatever the link: the
+#' logit of a fitted probability, the log of a fitted count. (A probit
+#' predictor of a separated cell stops near 6, not beyond 10, and a complementary
+#' log-log one near 3.) A cell is flagged when its mean has run away (beyond
+#' +/-5 on that scale) together with its standard error (above 10, at a
+#' dispersion of 1: for a count, fewer than 0.01 events expected in all). The
+#' fitted count includes the offset, so the units of an exposure do not
+#' matter.
+#'
+#' \code{glm()} stops on the change in the total deviance, so with very large
+#' counts elsewhere a cell of zeros can stop before its standard error is that
+#' large. Its next Newton step gives it away: one unit on the logit or log
+#' scale however far it has gone, where a cell that has converged has none. A
+#' cell at the boundary whose next step is above one half is flagged too.
+#'
+#' A homogeneous cell of an
 #' additive model whose predictor is estimable from the other cells has a
 #' moderate standard error and is not flagged, and neither is a rare but
 #' well-determined event rate in a large sample.
@@ -502,25 +515,41 @@
   keep <- intersect(names(co)[ok], intersect(colnames(X), colnames(V)))
   X <- X[, keep, drop = FALSE]
   V <- V[keep, keep, drop = FALSE]
-  key <- do.call(paste, c(as.data.frame(X), list(sep = "\r")))
-  first <- !duplicated(key)
-  Xu <- X[first, , drop = FALSE]
-  eta <- drop(Xu %*% co[keep])
-  se_eta <- sqrt(pmax(rowSums((Xu %*% V) * Xu), 0))
-  flag <- is.finite(eta) & is.finite(se_eta) & se_eta > 10 &
-    (if (is_count) eta < -10 else abs(eta) > 10)
+  phi <- if (.estimates_dispersion(fit)) {
+    tryCatch(summary(fit)$dispersion, error = function(e) 1)
+  } else 1
+  if (!isTRUE(is.finite(phi) && phi > 0)) phi <- 1
+  V <- V / phi
+  mu <- as.vector(stats::fitted(fit))
+  # d(logit mu) / d(eta), or d(log mu) / d(eta)
+  slope <- abs(stats::family(fit)$mu.eta(as.vector(fit$linear.predictors))) /
+    (if (is_count) mu else mu * (1 - mu))
+  slope[!is.finite(slope)] <- 1
+  far <- if (is_count) mu < exp(-5) else mu < stats::plogis(-5) | mu > stats::plogis(5)
+  XV <- X %*% V
+  se <- slope * sqrt(pmax(rowSums(XV * X), 0))
+  y <- as.vector(fit$y)
+  at_edge <- if (length(y) != nrow(X)) FALSE else if (is_count) y == 0 else y == 0 | y == 1
+  work <- as.vector(fit$weights) * as.vector(fit$residuals)
+  step <- if (length(work) == nrow(X) && all(is.finite(work)) && isTRUE(fit$converged)) {
+    slope * abs(drop(XV %*% crossprod(X, work)))
+  } else 0
+  pw <- fit$prior.weights
+  used <- if (length(pw) == nrow(X)) pw > 0 else TRUE
+  flag <- used & ((far & is.finite(se) & se > 10) |
+                    (at_edge & is.finite(step) & step > 0.5))
   if (!any(flag)) return(character(0))
 
   mf <- tryCatch(stats::model.frame(fit), error = function(e) NULL)
   cells <- if (!is.null(mf)) {
     facs <- names(mf)[-1L][vapply(mf[-1L], is.factor, logical(1))]
     if (length(facs) > 0L) {
-      sub <- mf[first, facs, drop = FALSE][flag, , drop = FALSE]
+      sub <- unique(mf[flag, facs, drop = FALSE])
       apply(sub, 1L, function(r) paste(sprintf("%s = %s", facs, r), collapse = ", "))
     } else character(0)
   } else character(0)
   where <- if (length(cells) > 0L) .abbrev(unname(cells), 5L) else
-    sprintf("%d cell(s) of the design", sum(flag))
+    sprintf("%d cell(s) of the design", nrow(unique(X[flag, , drop = FALSE])))
 
   co_ok <- co[keep]
   se_co <- sqrt(pmax(diag(V), 0))
@@ -531,7 +560,7 @@
   treatment <- is.null(ctr) || all(vapply(ctr, function(x)
     identical(x, "contr.treatment"), logical(1)))
   runaway <- if (treatment) {
-    setdiff(names(co_ok)[abs(co_ok) > 10 & se_co > 10], "(Intercept)")
+    setdiff(names(co_ok)[se_co > 10], "(Intercept)")
   } else character(0)
   coefs <- if (length(runaway) > 0L) {
     sprintf(" The affected coefficient(s): %s.",
@@ -564,13 +593,28 @@
       omnibus, " Consider collapsing the ",
       "level, or an exact or penalised method for the affected comparisons."))
   }
+  logit <- identical(stats::family(fit)$link, "logit")
   paste0(
     "Complete or quasi-complete separation detected: the fitted probability is ",
     "numerically 0 or 1 in ", where, ".", coefs,
-    " An affected odds ratio is not identified: it will be enormous, its ",
+    if (logit) " An affected odds ratio is not identified: it will be enormous, its " else
+      " An affected coefficient is not identified: it runs off to infinity, its ",
     "interval will be unbounded on one side, and its Wald p-value will be near 1 ",
     "no matter how strong the association is; the same goes for that cell's ",
     "marginal probability and the comparisons involving it. ", omnibus,
-    " Consider a penalised fit such ",
-    "as logistf::logistf(), or collapsing the offending level.")
+    if (logit) " Consider a penalised fit such as logistf::logistf(), or collapsing" else
+      " Consider a penalised fit, or collapsing", " the offending level.")
+}
+
+#' Has a coefficient's standard error run away?
+#'
+#' A standard error above 10 on the link scale, at a dispersion of 1, does not
+#' occur for a coefficient the data identify. An estimated dispersion scales
+#' every standard error, so it is divided out.
+#' @param se model-based standard errors.
+#' @noRd
+.runaway_se <- function(se, fit) {
+  phi <- if (.estimates_dispersion(fit)) .dispersion(fit) else 1
+  if (!isTRUE(is.finite(phi) && phi > 0)) phi <- 1
+  is.finite(se) & se / sqrt(phi) > 10
 }

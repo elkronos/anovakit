@@ -251,6 +251,7 @@ anova_count <- function(data, response, groups,
   .check_adjust(adjust, .adjust_choices(), "adjust")
   data <- .as_df(data)
   .check_name(response, "response")
+  if (!is.null(weights)) .check_name(weights, "weights")
   .check_names(groups, "groups")
   .check_columns(data, response, "Response column")
   .check_columns(data, groups, "Grouping column(s)")
@@ -517,6 +518,9 @@ anova_count <- function(data, response, groups,
                              model_type == "quasipoisson" || test_statistic == "F")
   }
   notes <- c(notes, av$note)
+  if (identical(test_statistic, "Wald") && is.null(rv$matrix)) {
+    notes <- c(notes, .wald_dispersion_note(fit))
+  }
   # An F test on a Poisson or negative binomial fit gets its own note below,
   # which also says which covariance it uses.
   f_note <- test_statistic == "F" && model_type != "quasipoisson"
@@ -1243,7 +1247,7 @@ anova_count <- function(data, response, groups,
   # interval from its huge standard error runs from 0 to Inf. The profile
   # likelihood is open only on the side the estimate diverged in; its finite
   # end is found directly on the treatment-coded design of the same fit.
-  diverged <- which(separated & is.finite(got$se) & got$se > 10 &
+  diverged <- which(separated & .runaway_se(got$se, fit) &
                       got$term != "(Intercept)")
   if (length(diverged) > 0L && is.finite(crit)) {
     ok <- !is.na(got$estimate)

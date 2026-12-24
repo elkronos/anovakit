@@ -279,6 +279,7 @@ anova_glm <- function(data, response, groups,
   family <- .as_family(family)
   data <- .as_df(data)
   .check_name(response, "response")
+  if (!is.null(weights)) .check_name(weights, "weights")
   .check_names(groups, "groups")
   .check_columns(data, response, "Response column")
   .check_columns(data, groups, "Grouping column(s)")
@@ -524,6 +525,9 @@ anova_glm <- function(data, response, groups,
       "test_statistic = \"LR\" was requested for the %s family, which estimates its dispersion: car::Anova() divides each change in deviance by the estimated dispersion (%.3g) and refers it to a chi-square distribution as though that dispersion were known. That is a scaled-deviance chi-square rather than a likelihood-ratio test, and it is anti-conservative in small samples; the default F test allows for the estimated dispersion.",
       fam_name, .dispersion(model)))
   }
+  if (identical(test_statistic, "Wald") && is.null(rv$matrix)) {
+    notes <- c(notes, .wald_dispersion_note(model))
+  }
   # An F test on a Poisson or binomial fit gets its own note below, which
   # also says which covariance it uses.
   if (!is.null(rv$matrix) && !is.null(av$table) &&
@@ -717,7 +721,14 @@ anova_glm <- function(data, response, groups,
     .say(verbose, "Building plots.")
     added <- .add_cell(d, groups)
     if (is.numeric(d[[response]])) {
-      plot_list$box <- .plot_box(added$data, response, added$cell,
+      obs <- added$data
+      if (!is.null(freq_n) && freq_n <= 2e5) {
+        # each row of a frequency table stands for several observations
+        obs <- obs[rep(seq_len(nrow(obs)), obs[[weights]]), , drop = FALSE]
+      } else if (!is.null(freq_n)) {
+        notes <- c(notes, "The box plot shows one point per row of the frequency table, not per observation: the table stands for more than 200,000 observations.")
+      }
+      plot_list$box <- .plot_box(obs, response, added$cell,
                                  title = "Observed response by group",
                                  xlab = paste(groups, collapse = " : "))
     }
@@ -1046,7 +1057,7 @@ anova_glm <- function(data, response, groups,
   # Poisson model the attempt fails for every coefficient -- and gets its own
   # direct profile below, so it is left out here.
   diverged <- if (separated) {
-    ct$term[is.finite(ct$se) & ct$se > 10]
+    ct$term[.runaway_se(ct$se, model)]
   } else character(0)
   if (ci_method == "profile" && is.finite(crit) && is.null(vcov_matrix) &&
       .profile_is_wald_t(model)) {

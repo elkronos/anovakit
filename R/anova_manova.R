@@ -939,6 +939,12 @@ anova_manova <- function(data, responses, groups, covariates = NULL,
   int_terms <- as.vector(outer(.bq(covariates), g_terms, paste, sep = ":"))
   fml_add <- stats::reformulate(rhs, response = lhs)
   fml_int <- stats::reformulate(c(rhs, int_terms), response = lhs)
+  comparison <- "common slopes vs covariate-by-group slopes"
+  empty <- function() {
+    data.frame(comparison = comparison, df = NA_real_, statistic = NA_real_,
+               approx_f = NA_real_, num_df = NA_real_, den_df = NA_real_,
+               p_value = NA_real_, homogeneous = NA, stringsAsFactors = FALSE)
+  }
   got <- .collect_conditions({
     m_add <- .fit_lm(fml_add, d)
     m_int <- .fit_lm(fml_int, d)
@@ -950,16 +956,17 @@ anova_manova <- function(data, responses, groups, covariates = NULL,
     if (any(.exact_fit(colSums(res^2), tss, colSums(y^2)))) {
       stop("the common-slope model fits a response exactly", call. = FALSE)
     }
-    if (multivariate) stats::anova(m_add, m_int, test = test) else
+    rdf <- stats::df.residual(m_int)
+    if (rdf < NCOL(res)) {
+      return(list(table = empty(), note = sprintf(
+        "The homogeneity-of-slopes test could not be computed: a slope for each group leaves %d residual degree(s) of freedom, fewer than the %d response(s). It needs more observations per group.",
+        as.integer(rdf), NCOL(res))))
+    }
+    # The rank tolerance is the one the other tests here use.
+    if (multivariate) stats::anova(m_add, m_int, test = test, tol = 1e-12) else
       stats::anova(m_add, m_int)
   })
   cmp <- got$value
-  comparison <- "common slopes vs covariate-by-group slopes"
-  empty <- function() {
-    data.frame(comparison = comparison, df = NA_real_, statistic = NA_real_,
-               approx_f = NA_real_, num_df = NA_real_, den_df = NA_real_,
-               p_value = NA_real_, homogeneous = NA, stringsAsFactors = FALSE)
-  }
   if (inherits(cmp, "error")) {
     return(list(table = empty(), note = sprintf(
       "The homogeneity-of-slopes test could not be computed (%s). Check that each covariate varies within every group.",

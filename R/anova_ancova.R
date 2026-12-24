@@ -274,6 +274,10 @@ anova_ancova <- function(data, response, groups, covariates,
   d <- prep$data
   notes <- prep$notes
   .check_groups(d, groups, min_levels = 2L, min_n = 1L)
+  if (length(unique(d[[response]])) == 1L) {
+    .stopf("The response `%s` takes the same value (%s) in every one of the %d rows analysed, so there is no variation to analyse.",
+           response, format(d[[response]][1L]), nrow(d))
+  }
   added <- .add_cell(d, groups)
   d <- added$data
   cell <- added$cell
@@ -582,7 +586,10 @@ anova_ancova <- function(data, response, groups, covariates,
         if (!use_interaction) sprintf("; dashed lines are each group's own least-squares line%s",
                                       if (length(covariates) > 1L)
                                         " on this covariate alone" else "")
-        else "")
+        else "",
+        if (length(attr(lines, "dropped")) > 0L) sprintf(
+          "; no line for %s, where the model cannot estimate it",
+          .abbrev(attr(lines, "dropped"), 4L)) else "")
       plot_list[[nm]] <- .plot_covariate(d_raw, response, cv, cell,
                                          conf_level = conf_level,
                                          lines = lines, subtitle = sub,
@@ -855,7 +862,8 @@ anova_ancova <- function(data, response, groups, covariates,
   rss_add <- stats::deviance(m_add)
   y <- stats::model.response(stats::model.frame(m_add))
   tss <- sum((y - mean(y))^2)
-  exact <- is.finite(rss_add) && is.finite(tss) && rss_add <= 1e-12 * tss
+  exact <- is.finite(rss_add) && is.finite(tss) &&
+    .exact_fit(rss_add, tss, sum(y^2))
   got <- .collect_conditions(stats::anova(m_add, m_int))
   cmp <- got$value
   if (inherits(cmp, "error")) {
@@ -1022,8 +1030,23 @@ anova_ancova <- function(data, response, groups, covariates,
   }))
   if (is.null(nd)) return(NULL)
   band <- stats::df.residual(model) > 0
-  # predict() warns on a rank-deficient fit; the observed cells' lines are
-  # estimable whenever the covariate's slope is, which the model guarantees.
+  # With aliased coefficients predict() takes them as 0 and warns. A cell's
+  # line is then arbitrary unless it is estimable: another covariate that is
+  # constant within the cell leaves the line at that covariate's overall mean
+  # undetermined, as it does the cell's marginal mean.
+  dropped <- character(0)
+  if (anyNA(stats::coef(model))) {
+    X <- tryCatch(stats::model.matrix(
+      stats::delete.response(stats::terms(model)), nd,
+      contrasts.arg = model$contrasts, xlev = model$xlevels),
+      error = function(e) NULL)
+    if (is.null(X) || ncol(X) != length(stats::coef(model))) return(NULL)
+    ok <- as.vector(tapply(.estimable_rows(model, X),
+                           factor(as.character(nd[[cell]]), levels = levels(g)), all))
+    dropped <- levels(g)[ok %in% FALSE]
+    nd <- nd[!as.character(nd[[cell]]) %in% dropped, , drop = FALSE]
+    if (nrow(nd) == 0L) return(NULL)
+  }
   pr <- .collect_conditions(stats::predict(
     model, nd, interval = if (band) "confidence" else "none",
     level = conf_level))$value
@@ -1040,6 +1063,7 @@ anova_ancova <- function(data, response, groups, covariates,
   upr <- .safe_name(c(taken, stats::setNames(nm = lwr)), ".upr")
   names(out) <- c(covariate, cell, response, lwr, upr)
   attr(out, "band") <- c(lwr, upr)
+  attr(out, "dropped") <- dropped
   row.names(out) <- NULL
   out
 }
@@ -1245,6 +1269,7 @@ anova_ancova <- function(data, response, groups, covariates,
       "Per-group covariate slopes could not be computed: %s",
       conditionMessage(out))))
   }
+  out <- .unit_grid(out, model)
   said <- .said_note(got$said, "emmeans::emtrends()")
   s <- tryCatch(
     suppressWarnings(summary(out, infer = c(TRUE, TRUE), level = conf_level)),
@@ -1292,6 +1317,7 @@ anova_ancova <- function(data, response, groups, covariates,
       "The slope of %s is not estimable in %d cell(s), which are left out of $simple_slopes: %s.",
       covariate, sum(miss), .abbrev(lab)))
     df <- df[!miss, , drop = FALSE]
+    if (nrow(df) == 0L) return(list(table = NULL, note = note))
     row.names(df) <- NULL
     attr(df, "renamed") <- renamed
   }

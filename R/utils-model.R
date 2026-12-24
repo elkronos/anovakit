@@ -221,11 +221,22 @@
     "^Contrasts set to contr\\.sum",   # afex, on every between-subjects fit
     "^Setting contrasts",              # afex, older versions
     "^NOTE: Results may be misleading due to involvement in interactions",
-    "^Note: D\\.f\\. calculations"
+    "^Note: D\\.f\\. calculations",
+    # car, for levels such as "18-25": about a printout nobody asked for
+    "coefficients in the hypothesis include.*arithmetic operators in their names"
   ), collapse = "|")
   said <- said[!grepl(boring, said)]
   if (length(said) == 0L) return(character(0))
   sprintf("%s reported: %s", who, paste(said, collapse = " / "))
+}
+
+#' The note for a Wald chi-square test with an estimated dispersion
+#' @noRd
+.wald_dispersion_note <- function(model) {
+  if (!.estimates_dispersion(model)) return(character(0))
+  sprintf(
+    "The Wald test in $anova divides by the estimated dispersion (%.3g) and refers the result to a chi-square distribution as though that dispersion were known, which is anti-conservative in small samples; test_statistic = \"F\" allows for the estimated dispersion.",
+    .dispersion(model))
 }
 
 #' Turn a car::Anova or stats::anova table into a consistent data frame

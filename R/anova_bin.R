@@ -227,6 +227,7 @@ anova_bin <- function(data, response, groups,
   .check_adjust(adjust, .adjust_choices(), "adjust")
   data <- .as_df(data)
   .check_name(response, "response")
+  if (!is.null(weights)) .check_name(weights, "weights")
   .check_names(groups, "groups")
   .check_columns(data, response, "Response column")
   .check_columns(data, groups, "Grouping column(s)")
@@ -855,7 +856,10 @@ anova_bin <- function(data, response, groups,
 #'
 #' A logistic model is refitted by a monotone Newton descent (see
 #' \code{.logit_profile_deviance()}); any other GLM by \code{glm.fit()}, whose
-#' IRLS starts from the data rather than from the diverged fit.
+#' IRLS starts from the data rather than from the diverged fit, and by a
+#' monotone Fisher-scoring descent from the fitted model (see
+#' \code{.glm_profile_deviance()}). Either can stop above the minimum, never
+#' below it, so the lower of the two is used.
 #'
 #' @param cutoff the squared critical value: \code{qchisq(conf_level, 1)}
 #'   for a fixed dispersion, the squared t quantile when it is estimated.
@@ -895,11 +899,27 @@ anova_bin <- function(data, response, groups,
     dev_at <- function(off) .logit_profile_deviance(Xo, y, w, off, start)
   } else {
     dmin <- stats::deviance(model)
+    # Moving the fixed coefficient pushes every row's predictor, and rows sent
+    # past the boundary give a descent no slope to follow. The other
+    # coefficients therefore start where they best keep the fitted predictor
+    # in the rows that carry information; the diverged cell, which has almost
+    # none, takes up the move.
+    eta_fit <- drop(X %*% co[keep]) + off0
+    info <- as.vector(model$weights)
+    info <- sqrt(info + 1e-12 * max(info))
+    qro <- qr(Xo * info)
+    start_at <- function(off) {
+      b <- qr.coef(qro, (eta_fit - off) * info)
+      if (length(b) == length(start) && all(is.finite(b))) b else start
+    }
     dev_at <- function(off) {
       f <- tryCatch(suppressWarnings(stats::glm.fit(
         Xo, y, weights = w, offset = off, family = fam,
         control = stats::glm.control(maxit = 100L))), error = function(e) NULL)
-      if (is.null(f) || !isTRUE(f$converged)) NA_real_ else f$deviance
+      d1 <- if (is.null(f) || !isTRUE(f$converged)) NA_real_ else f$deviance
+      d2 <- .glm_profile_deviance(Xo, y, w, off, start_at(off), fam)
+      if (is.na(d2)) d2 <- .glm_profile_deviance(Xo, y, w, off, start, fam)
+      if (is.na(d1) && is.na(d2)) NA_real_ else min(d1, d2, na.rm = TRUE)
     }
   }
   gap <- function(b) (dev_at(off0 + b * X[, j]) - dmin) / dispersion - cutoff
@@ -1006,6 +1026,59 @@ anova_bin <- function(data, response, groups,
     if (done) break
   }
   dev
+}
+
+#' Minimum deviance of any GLM with a fixed offset
+#'
+#' Fisher scoring with step halving, the counterpart for other links of
+#' \code{.logit_profile_deviance()}. For the probit, complementary log-log and
+#' log links the log-likelihood is concave, so the descent reaches the minimum.
+#' @return the deviance, or \code{NA} when the descent did not end at a
+#'   stationary point.
+#' @noRd
+.glm_profile_deviance <- function(X, y, w, offset, start, fam, maxit = 200L) {
+  valid_eta <- fam$valideta %||% function(eta) TRUE
+  valid_mu <- fam$validmu %||% function(mu) TRUE
+  dev_of <- function(eta) {
+    if (!all(is.finite(eta)) || !isTRUE(valid_eta(eta))) return(Inf)
+    mu <- fam$linkinv(eta)
+    if (!isTRUE(suppressWarnings(valid_mu(mu)))) return(Inf)
+    d <- suppressWarnings(sum(fam$dev.resids(y, mu, w)))
+    if (is.finite(d)) d else Inf
+  }
+  beta <- start
+  eta <- offset + drop(X %*% beta)
+  dev <- dev_of(eta)
+  if (!is.finite(dev)) return(NA_real_)
+  p <- ncol(X)
+  if (p == 0L) return(dev)
+  for (it in seq_len(maxit)) {
+    mu <- fam$linkinv(eta)
+    g <- fam$mu.eta(eta)
+    v <- fam$variance(mu)
+    score <- crossprod(X, ifelse(v > 0, w * g * (y - mu) / v, 0))
+    info <- crossprod(X, X * ifelse(v > 0, w * g^2 / v, 0))
+    delta <- tryCatch(
+      drop(solve(info + diag(1e-10 * max(1, diag(info)), p), score)),
+      error = function(e) NULL)
+    if (is.null(delta) || !all(is.finite(delta))) return(NA_real_)
+    # the decrease a full step promises: 0 at the minimum
+    promised <- sum(score * delta)
+    if (promised < 1e-9 * (dev + 0.1)) return(dev)
+    step <- 1
+    repeat {
+      ne <- offset + drop(X %*% (beta + step * delta))
+      nd <- dev_of(ne)
+      if (nd < dev) break
+      step <- step / 2
+      if (step < 2^-60) break
+    }
+    if (!(nd < dev)) break
+    beta <- beta + step * delta
+    eta <- ne
+    dev <- nd
+  }
+  if (promised < 1e-4 * (dev + 0.1)) dev else NA_real_
 }
 
 #' Observed proportions of each response level within each cell

@@ -171,6 +171,7 @@
                           ordered = FALSE) {
   term_col <- attr(emm, "term_col")
   df <- as.data.frame(emm)
+  if (nrow(df) == 0L) return(NULL)
   factors <- intersect(factors, names(df))
   estimate <- .emm_col(df, estimate, factors)
   lower <- .emm_col(df, lower, factors)
@@ -189,8 +190,11 @@
       v <- as.character(df[[g]])
       lvl[!is.na(v)] <- v[!is.na(v)]
     }
-    df$.level <- factor(lvl, levels = unique(lvl))
+    # Two factors can share labels in different orders, so a level is known by
+    # its factor as well, and each panel keeps its own factor's order.
     df$.term <- factor(df[[term_col]], levels = unique(df[[term_col]]))
+    key <- paste(as.integer(df$.term), lvl, sep = "\r")
+    df$.level <- factor(key, levels = unique(key))
     p <- ggplot2::ggplot(df, ggplot2::aes(x = .data[[".level"]], y = .data[[estimate]])) +
       ggplot2::geom_point(size = 2.5)
     if (has_ci) {
@@ -199,10 +203,11 @@
     }
     return(p +
       ggplot2::facet_wrap(ggplot2::vars(.data[[".term"]]), scales = "free_x") +
+      ggplot2::scale_x_discrete(labels = function(x) sub("^[0-9]+\r", "", x)) +
       ggplot2::labs(title = title %||% "Estimated marginal means",
                     subtitle = subtitle, x = NULL,
                     y = ylab %||% "Estimated marginal mean") +
-      .gg_theme_auto(levels(df$.level)))
+      .gg_theme_auto(unique(lvl)))
   }
   xvar <- factors[1L]
   df[[xvar]] <- as.factor(df[[xvar]])

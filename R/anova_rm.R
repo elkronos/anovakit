@@ -329,6 +329,7 @@ anova_rm <- function(data, response, subject, within, between = NULL,
         paste(gone, collapse = ", "), b, nlevels(d[[b]]), length(lv_before)))
     }
   }
+  .rm_check_between(d, subject, between, dropped = length(bal$dropped) > 0L)
   n_after_balance <- nrow(d)
 
   ## Combine repeated subject-by-cell rows -----------------------------------
@@ -704,6 +705,23 @@ anova_rm <- function(data, response, subject, within, between = NULL,
   invisible(TRUE)
 }
 
+#' Check that every combination of the between-subject factors has a subject
+#'
+#' afex fits their full factorial and refuses an empty combination, naming its
+#' own coefficients. Checked after incomplete subjects are removed, which can
+#' empty one.
+#' @noRd
+.rm_check_between <- function(d, subject, between, dropped = FALSE) {
+  if (length(between) < 2L) return(invisible(TRUE))
+  ec <- .empty_cells(d, between)
+  if (ec$n_empty > 0) {
+    .stopf("The between-subject factors %s are not fully crossed: no %ssubject has the combination(s) %s. The analysis fits their interaction, which needs a subject in every combination; drop or combine levels, or merge the factors into one.",
+           paste(sprintf("`%s`", between), collapse = ", "),
+           if (dropped) "complete " else "", .empty_cells_text(ec))
+  }
+  invisible(TRUE)
+}
+
 #' Drop subjects that do not appear in every within-subject cell
 #'
 #' The dropped subjects are returned in the order of the subject column's
@@ -872,17 +890,20 @@ anova_rm <- function(data, response, subject, within, between = NULL,
   # exactly 0, and is read as zero error variance, the case
   # .rm_degenerate_notes() reports.
   # The error sum of squares is computed as a difference of sums of squares
-  # of the data, so its rounding error is of order eps * sum(y^2), not 0: on
-  # ARM macOS a design with no error variance gives an MSE of 4.4e-16 and F of
-  # 1e16 for data of order 5. An error sum of squares within 8 eps sum(y^2)
-  # is that rounding; real variation of even 1e-7 of the data's level is
-  # above it.
+  # of deviations, so its rounding error is of order eps times their total,
+  # not 0: on ARM macOS a design with no error variance gives an MSE of
+  # 4.4e-16 and F of 1e16 for data of order 5. The deviations themselves carry
+  # the rounding of the data, eps * |y| each. The bound must not take the
+  # level of the data as if it were variation: a sum of squares about 0 would
+  # put the real error variance of dates or timestamps below it.
   Y <- tryCatch(as.matrix(fit$lm$fitted.values + fit$lm$residuals),
                 error = function(e) NULL)
-  ss_scale <- if (is.null(Y)) NA_real_ else sum(Y^2)
+  eps8 <- 8 * .Machine$double.eps
+  ss_floor <- if (is.null(Y)) NA_real_ else
+    (sqrt(eps8 * sum((Y - mean(Y))^2)) + eps8 * sqrt(sum(Y^2)))^2
   err_ss <- out$mse * out$den_df
   rz <- is.finite(out$statistic) & is.finite(err_ss) &
-    ((is.finite(ss_scale) & err_ss <= 8 * .Machine$double.eps * ss_scale) |
+    ((is.finite(ss_floor) & err_ss <= ss_floor) |
        out$statistic > 1e24)
   if (any(rz)) {
     out$mse[rz] <- 0

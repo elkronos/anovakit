@@ -87,6 +87,29 @@ behind the defaults.
   `step()` and `lmtest::lrtest()` work on `fit$model` from any frame.
 * **Packaging.** `ggplot2 (>= 3.4.0)` and `testthat (>= 3.1.8)` are declared.
 
+* **Independence of units and links.**
+  * Separation and zero-count cells are recognised whatever the link (probit
+    and complementary log-log included), the units of an exposure and the size
+    of the other counts. Before, an undetected one gave spurious p-values with
+    `vcov_type` set, or intervals finite on the wrong side.
+  * With an empty cell or another aliased coefficient, marginal means,
+    comparisons and slopes no longer depend on the units of a covariate. Before,
+    large or small units could drop estimable means, invent a mean for an empty
+    cell, or stop with an error.
+  * `anova_rm()` no longer reads small real error variance on a large level
+    (dates, timestamps) as zero.
+* **Estimability.** Scheffe's adjustment counts only the estimable comparisons
+  of each factor; differences between means that are not themselves estimable are
+  reported when they can be; the covariate plot draws no line for a cell whose
+  line is not estimable.
+* **Clearer refusals.** Named errors for an empty between-subject combination in
+  `anova_rm()`, a constant response in `anova_ancova()`, list columns, `weights`
+  given as a vector, and columns called `.` or containing a backslash. Labelled
+  (haven) columns work without haven loaded, with SPSS missing codes treated as
+  missing. `anova_welch()` and `anova_kw()` name a cell lost to missing values.
+* A Wald test that divides by an estimated dispersion says that it treats it as
+  known.
+
 ## Plots
 
 * `options(anovakit.theme = ...)` sets the base theme of every plot the
@@ -97,6 +120,8 @@ behind the defaults.
   `?anovakit` and the plots article.
 * Marginal-means plots join the means of an ordered first factor with a line;
   an unordered factor's means are points with error bars.
+* The marginal-means plot of an additive model keeps each factor's own level
+  order, and the box plot of a frequency table draws its observations.
 
 ## Documentation
 
