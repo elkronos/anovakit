@@ -105,6 +105,14 @@ behind the defaults.
   of each factor; differences between means that are not themselves estimable are
   reported when they can be; the covariate plot draws no line for a cell whose
   line is not estimable.
+* **Confounded factors.** `test_statistic = "Wald"` tests the estimable part of
+  a term when some of its coefficients are aliased. With one factor partly
+  confounded with another it could count the other factor's effect as its own
+  (always with a robust covariance), or stop with an error.
+* **Open interval ends.** Which ends of a separated coefficient's interval are
+  open is worked out from the empty and full cells, not from how far a refit
+  stays flat, for every contrast coding. Finite ends that were `NA` under
+  complementary log-log and log links are found.
 * **Clearer refusals.** Named errors for an empty between-subject combination in
   `anova_rm()`, a constant response in `anova_ancova()`, list columns, `weights`
   given as a vector, and columns called `.` or containing a backslash. Labelled

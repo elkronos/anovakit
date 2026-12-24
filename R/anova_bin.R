@@ -886,9 +886,7 @@ anova_bin <- function(data, response, groups,
 #' @return the two ends on the linear-predictor scale: +/-Inf for an open end,
 #'   NA for a finite end that cannot be found. The far end is open too when
 #'   the profile stays below the cut-off on that side as well (a coefficient
-#'   the data do not identify at all). The \code{"flat"} attribute (lower end,
-#'   upper end) marks an end that is open because the profile stayed flat out
-#'   to the search limit, rather than because the estimate diverged that way.
+#'   the data do not identify at all).
 #' @noRd
 .separated_profile <- function(model, term, conf_level,
                                cutoff = stats::qchisq(conf_level, 1),
@@ -921,14 +919,39 @@ anova_bin <- function(data, response, groups,
     # Moving the fixed coefficient pushes every row's predictor, and rows sent
     # past the boundary give a descent no slope to follow. The other
     # coefficients therefore start where they best keep the fitted predictor
-    # in the rows that carry information; the diverged cell, which has almost
-    # none, takes up the move.
-    info <- small$info
-    info <- sqrt(info + 1e-12 * max(info))
-    qro <- qr(Xo * info)
+    # in the rows that carry information; a diverged cell, which has almost
+    # none, takes up the move. It may only do so away from the data: a cell
+    # with no events can go further down at no cost, not up. One that would
+    # be moved the wrong way is held, and another cell takes the move; the
+    # start with the lowest deviance on the way is used.
+    # (the floor keeps the square roots of the weights clear of the rank
+    # tolerance of qr())
+    info <- small$info / max(small$info) + 1e-8
+    weak <- info < 1e-4
+    down <- weak & y == 0
+    up <- weak & y == 1 & fam$family %in% c("binomial", "quasibinomial")
     start_at <- function(off) {
-      b <- qr.coef(qro, (eta_fit - off) * info)
-      if (length(b) == length(start) && all(is.finite(b))) b else start
+      held <- rep(FALSE, length(y))
+      best <- start
+      lowest <- Inf
+      for (i in 1:20) {
+        h <- ifelse(held, 1, info)
+        b <- qr.coef(qr(Xo * sqrt(h)), (eta_fit - off) * sqrt(h))
+        if (length(b) != length(start) || !all(is.finite(b))) break
+        eta <- off + drop(Xo %*% b)
+        dev <- suppressWarnings(sum(fam$dev.resids(y, fam$linkinv(eta), w)))
+        if (is.finite(dev) && dev < lowest) {
+          best <- b
+          lowest <- dev
+        }
+        moved <- eta - eta_fit
+        wrong <- (down & moved > 0) | (up & moved < 0)
+        # hold what goes the wrong way, let go what is held against the right one
+        now <- wrong & (held | abs(moved) > 0.1)
+        if (identical(now, held)) break
+        held <- now
+      }
+      best
     }
     dev_at <- function(off) {
       f <- tryCatch(suppressWarnings(stats::glm.fit(
@@ -941,53 +964,119 @@ anova_bin <- function(data, response, groups,
     }
   }
   gap <- function(b) (dev_at(off0 + b * X[, j]) - dmin) / dispersion - cutoff
-  # A profile that stays below the cut-off out to 32 or more units from the
-  # estimate on the linear-predictor scale (a ratio of e^32, about 1e14) rules
-  # out no value on that side: the end is open, not missing, whichever way
-  # the arbitrary estimate of an unidentified coefficient happens to point.
-  # NA is kept for a search that failed (no finite profile that far out).
+  # Whether a side is open does not depend on the refits: see .open_sides().
+  # Where it does not apply (cauchit), an estimate can diverge to millions,
+  # where the profile has no digits left. There only the side it diverged to
+  # is taken as open, and the other end is NA unless the search finds it.
+  known <- fam$link %in% c("logit", "probit", "cloglog", "log")
+  open <- if (known) .open_sides(X, y, j, fam) else c(est < 0, est >= 0)
+  crossing <- function(from, to) {
+    # A profile is continuous. One that jumps over the cut-off has met a refit
+    # that stopped above its minimum, and the place of the jump is no end.
+    tryCatch({
+      r <- suppressWarnings(stats::uniroot(gap, sort(c(from, to)), tol = 1e-8))
+      if (abs(r$f.root) < 0.01 * cutoff) r$root else NA_real_
+    }, error = function(e) NA_real_)
+  }
   find_end <- function(dir) {
+    if (open[if (dir < 0) 1L else 2L]) return(dir * Inf)
+    if (!known && abs(est) > 1e3) return(NA_real_)
     prev <- est
+    good <- est
     step <- 0.5
-    reached <- 0
-    flat_far <- FALSE
     while (step <= 128) {
       b <- est + dir * step
       g <- gap(b)
-      if (is.finite(g) && g > 0) {
-        # Still exactly flat 64 or more units out (an e^64 ratio), the
-        # profile has ruled out no value on this side: a diverged estimate
-        # stops 20 to 40 units out, so a real crossing begins to rise well
-        # before. A jump past the cut-off within one more step comes from the
-        # refit, which far from the estimate can stop well above the minimum
-        # (how far depends on the platform), not from the likelihood.
-        if (flat_far) return(structure(dir * Inf, flat = TRUE))
-        r <- tryCatch(suppressWarnings(stats::uniroot(gap, sort(c(prev, b)), tol = 1e-8))$root,
-                      error = function(e) NA_real_)
-        return(structure(r, flat = FALSE))
+      if (is.finite(g) && g > 0) return(crossing(good, b))
+      if (!is.finite(g) && identical(prev, good)) {
+        # No refit here, but one at the point before: look between the two, as
+        # the crossing may lie there.
+        inside <- good
+        outside <- b
+        for (i in 1:12) {
+          mid <- (inside + outside) / 2
+          gm <- gap(mid)
+          if (is.finite(gm) && gm > 0) return(crossing(inside, mid))
+          if (is.finite(gm)) inside <- mid else outside <- mid
+        }
       }
-      if (is.finite(g)) {
-        reached <- step
-        flat_far <- step >= 64 && g + cutoff < 1e-3
-      }
+      if (is.finite(g)) good <- b
       prev <- b
       step <- step * 2
     }
-    if (reached >= 32) structure(dir * Inf, flat = TRUE) else
-      structure(NA_real_, flat = FALSE)
+    NA_real_
   }
-  up <- if (est >= 0) 1 else -1           # the direction it diverged in
-  open_end <- find_end(up)
-  far_end <- find_end(-up)
-  far_flat <- isTRUE(attr(far_end, "flat"))
-  open_end <- as.numeric(open_end)
-  far_end <- as.numeric(far_end)
-  if (is.na(open_end)) open_end <- up * Inf
-  if (up > 0) {
-    structure(c(far_end, open_end), flat = c(far_flat, FALSE))
-  } else {
-    structure(c(open_end, far_end), flat = c(FALSE, far_flat))
+  c(find_end(-1), find_end(1))
+}
+
+#' On which sides does the likelihood leave a coefficient unbounded?
+#'
+#' The fitted mean of a cell without events can go on falling, and that of a
+#' cell with nothing but events on rising, at no cost to the likelihood; the
+#' predictor of any other cell cannot move far. A coefficient is unbounded on a
+#' side when some change of all the coefficients moves it that way, leaves the
+#' other cells where they are, and moves these ones only the way they can go.
+#' By Farkas' lemma there is no such change exactly when the coefficient is a
+#' non-negative combination of the constraints, which is a least-squares
+#' question and needs no refit.
+#' @param X,y design matrix and observed means of the cells.
+#' @param j the column of the coefficient.
+#' @return two logicals: open below, open above.
+#' @noRd
+.open_sides <- function(X, y, j, fam) {
+  X <- sweep(X, 2L, apply(abs(X), 2L, max), "/")
+  down <- y == 0
+  # with a log link a probability of 1 is a finite predictor
+  up <- y == 1 & fam$family %in% c("binomial", "quasibinomial") & fam$link != "log"
+  fixed <- unique(X[!down & !up, , drop = FALSE])
+  p <- ncol(X)
+  N <- diag(p)
+  if (nrow(fixed) > 0L) {
+    s <- svd(fixed, nu = 0L, nv = p)
+    N <- s$v[, seq_len(p) > sum(s$d > 1e-9 * s$d[1L]), drop = FALSE]
   }
+  target <- N[j, ]
+  size <- sqrt(sum(target^2))
+  if (ncol(N) == 0L || size < 1e-7) return(c(FALSE, FALSE))
+  A <- rbind(X[down, , drop = FALSE], -X[up, , drop = FALSE]) %*% N
+  len <- sqrt(rowSums(A^2))
+  A <- unique(A[len > 1e-7, , drop = FALSE] / len[len > 1e-7])
+  vapply(c(-1, 1), function(dir) {
+    .nnls_distance(t(A), dir * target / size) > 1e-6
+  }, logical(1))
+}
+
+#' Distance from a vector to the non-negative combinations of some columns
+#'
+#' The active-set method of Lawson and Hanson (1974, chapter 23).
+#' @noRd
+.nnls_distance <- function(A, b) {
+  x <- numeric(ncol(A))
+  free <- rep(FALSE, ncol(A))
+  r <- b
+  for (outer in seq_len(3L * ncol(A))) {
+    pull <- drop(crossprod(A, r))
+    pull[free] <- 0
+    if (max(pull) < 1e-9) break
+    free[which.max(pull)] <- TRUE
+    repeat {
+      z <- numeric(ncol(A))
+      z[free] <- qr.coef(qr(A[, free, drop = FALSE]), b)
+      z[is.na(z)] <- 0
+      low <- free & z <= 0
+      if (!any(low)) break
+      a <- min(1, (x / (x - z))[low & x > z])
+      x <- pmax(x + a * (z - x), 0)
+      free <- free & x > 1e-12
+      if (!any(free)) {
+        z <- x
+        break
+      }
+    }
+    x <- z
+    r <- b - drop(A %*% x)
+  }
+  sqrt(sum(r^2))
 }
 
 #' Merge the rows of a GLM that share a fitted mean

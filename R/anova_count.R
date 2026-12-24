@@ -1257,9 +1257,14 @@ anova_count <- function(data, response, groups,
     # Each search refits the model a few dozen times; past the number of
     # coefficients the other functions profile, only the open side is given.
     too_many <- length(diverged) > .max_profiled_coefficients
+    # One more Newton step moves a diverged log rate ratio a unit further its
+    # way; one between two cells without events stays where it is, and nothing
+    # is known about it.
+    onward <- if (too_many) .next_step(fit, got$X, !is.na(got$estimate))
     for (k in diverged) {
       ends <- if (too_many) {
-        if (got$estimate[k] < 0) c(-Inf, NA_real_) else c(NA_real_, Inf)
+        if (is.na(onward[k]) || abs(onward[k]) < 0.5) c(-Inf, Inf) else
+          if (onward[k] < 0) c(-Inf, NA_real_) else c(NA_real_, Inf)
       } else tryCatch(
         .separated_profile(fit, colnames(got$X)[k], conf_level,
                            cutoff = crit^2, dispersion = disp, design = design),
@@ -1268,7 +1273,7 @@ anova_count <- function(data, response, groups,
       hi[k] <- ends[2L]
     }
     note <- if (too_many) sprintf(
-      "%d rate ratios involve a cell with no events, so their intervals are open on that side (0 or Inf). Finding the finite end of each refits the model many times, which is not done for more than %d of them, so that end is NA; collapse or drop the levels without events to get the others.",
+      "%d rate ratios involve a cell with no events, so their intervals are open on that side (0 or Inf), or on both when neither cell has any. Finding the finite end of each refits the model many times, which is not done for more than %d of them, so that end is NA; collapse or drop the levels without events to get the others.",
       length(diverged), as.integer(.max_profiled_coefficients)) else sprintf(
       "The rate ratio(s) for %s involve a cell with no events, so the interval is open on that side (0 or Inf). The finite end was found by profiling the likelihood directly, where a Wald interval would run from 0 to Inf%s%s.",
       paste(got$term[diverged], collapse = ", "),
@@ -1285,6 +1290,21 @@ anova_count <- function(data, response, groups,
   tab <- tab[tab$term != "(Intercept)", , drop = FALSE]
   row.names(tab) <- NULL
   list(table = tab, note = note, bracketed = isTRUE(got$bracketed))
+}
+
+#' The change in each coefficient at the fit's next Newton step
+#' @param X a design matrix spanning the model's, whose coefficients are
+#'   wanted.
+#' @param ok its estimable columns.
+#' @noRd
+.next_step <- function(fit, X, ok) {
+  Xo <- stats::model.matrix(fit)
+  V <- stats::summary.glm(fit)$cov.unscaled
+  Xo <- Xo[, colnames(V), drop = FALSE]
+  eta <- Xo %*% (V %*% crossprod(Xo, as.vector(fit$weights) * as.vector(fit$residuals)))
+  out <- rep(NA_real_, ncol(X))
+  out[ok] <- qr.coef(qr(X[, ok, drop = FALSE]), drop(eta))
+  out
 }
 
 #' Map a fitted model's coefficients onto treatment coding

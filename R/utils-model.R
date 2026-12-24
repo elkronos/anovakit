@@ -53,11 +53,19 @@
   # tests built from it are unchanged by the rescaling too.
   if (!is.null(vcov_matrix)) {
     args$vcov. <- vcov_matrix * k^2
-  } else if (identical(test_statistic, "Wald") && inherits(mod, "glm") &&
-             anyNA(stats::coef(mod))) {
-    # car asks for vcov(mod), which has NA rows for aliased coefficients, and
-    # then cannot multiply it with the estimated ones.
-    args$vcov. <- stats::vcov(mod, complete = FALSE)
+  }
+  if (identical(test_statistic, "Wald") && inherits(mod, "glm") && type == "II") {
+    # car cannot test a model with aliased coefficients from vcov(mod), whose
+    # rows for them are NA. Given a reduced covariance it does, but takes every
+    # estimated coefficient of a term as its hypothesis: with one factor
+    # confounded with another, one of them also carries the other factor.
+    # Diverged coefficients can upset its degrees of freedom as well.
+    if (anyNA(stats::coef(mod)) || length(.check_separation(mod)) > 0L) {
+      raw <- .wald_type2(mod, vcov_matrix)
+      if (!is.null(raw)) {
+        return(list(table = .tidy_anova(raw, type), raw = raw, note = character(0)))
+      }
+    }
   }
   args <- c(args, list(...))
   # car emits "Note: model has aliased coefficients" through message(), which
@@ -73,7 +81,7 @@
   }
   if (k != 1 && "Sum Sq" %in% names(raw)) raw[["Sum Sq"]] <- raw[["Sum Sq"]] / k^2
   said <- got$said
-  if (!is.null(args$vcov.)) {
+  if (!is.null(vcov_matrix)) {
     # With a user-supplied covariance car's lm method names its F column "F"
     # and announces the covariance by deparsing it into a message.
     if ("F" %in% names(raw)) names(raw)[names(raw) == "F"] <- "F value"
@@ -81,6 +89,58 @@
   }
   list(table = .tidy_anova(raw, type), raw = raw,
        note = .said_note(said, "car::Anova()"))
+}
+
+#' Type II Wald tests of a GLM from its estimable hypotheses
+#'
+#' Leaving a set of terms out of a model restricts its linear predictor to the
+#' columns that remain. That restriction, written on the estimated
+#' coefficients, is the hypothesis tested here, on as many degrees of freedom
+#' as the rank falls by; which coefficient happens to be the aliased one does
+#' not matter. A term's Type II statistic is that of leaving out the term and
+#' the terms that contain it, less that of leaving out only the latter. With
+#' every coefficient estimable this is what \code{car::Anova()} computes.
+#' @return an \code{anova} table, or \code{NULL} when it cannot be computed.
+#' @noRd
+.wald_type2 <- function(model, vcov_matrix = NULL) {
+  tryCatch({
+    X <- stats::model.matrix(model)
+    asg <- attr(X, "assign")
+    pw <- model$prior.weights
+    if (length(pw) == nrow(X)) X <- X[pw > 0, , drop = FALSE]
+    X <- unique(X)
+    b <- stats::coef(model)
+    ok <- !is.na(b)
+    b <- b[ok]
+    V <- if (is.null(vcov_matrix)) stats::vcov(model, complete = FALSE) else vcov_matrix
+    if (!all(names(b) %in% colnames(V))) return(NULL)
+    V <- V[names(b), names(b), drop = FALSE]
+    Xe <- X[, ok, drop = FALSE]
+    fac <- attr(stats::terms(model), "factors") > 0
+    labs <- colnames(fac)
+    wald <- function(out) {
+      if (length(out) == 0L) return(c(0, 0))
+      q <- qr(X[, !asg %in% out, drop = FALSE])
+      df <- model$rank - q$rank
+      if (df < 1) return(c(0, 0))
+      L <- t(svd(qr.resid(q, Xe), nu = 0L)$v[, seq_len(df), drop = FALSE])
+      Lb <- L %*% b
+      c(sum(Lb * solve(L %*% V %*% t(L), Lb, tol = 0)), df)
+    }
+    rows <- vapply(seq_along(labs), function(t) {
+      above <- setdiff(which(vapply(seq_along(labs), function(u)
+        all(fac[fac[, t], u]), logical(1))), t)
+      wald(c(t, above)) - wald(above)
+    }, numeric(2))
+    df <- rows[2L, ]
+    chisq <- ifelse(df > 0, pmax(rows[1L, ], 0), NA_real_)
+    if (any(df > 0 & !is.finite(chisq))) return(NULL)
+    structure(
+      data.frame(Df = df, Chisq = chisq,
+                 p = stats::pchisq(chisq, df, lower.tail = FALSE)),
+      names = c("Df", "Chisq", "Pr(>Chisq)"), row.names = labs,
+      class = c("anova", "data.frame"))
+  }, error = function(e) NULL)
 }
 
 #' Fall back to Type II tests when Type III ones are undefined

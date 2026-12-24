@@ -1057,7 +1057,7 @@ anova_glm <- function(data, response, groups,
   # Poisson model the attempt fails for every coefficient -- and gets its own
   # direct profile below, so it is left out here.
   diverged <- if (separated) {
-    ct$term[.runaway_se(ct$se, model)]
+    ct$term[.runaway_se(ct$se, model) | ct$term %in% .diverged_coefficients(model)]
   } else character(0)
   if (ci_method == "profile" && is.finite(crit) && is.null(vcov_matrix) &&
       .profile_is_wald_t(model)) {
@@ -1107,16 +1107,10 @@ anova_glm <- function(data, response, groups,
       disp <- if (.estimates_dispersion(model)) summary(model)$dispersion else 1
       b <- .separated_profile(model, tm, conf_level, cutoff = crit^2,
                               dispersion = disp)
-      # A profile that stays below the cutoff all the way out on the far side
-      # as well rules out no value there either: an intercept that is the mean
-      # of one cell's logit at -Inf and another's at +Inf (sum-to-zero coding)
-      # is not identified at all. That end is open too, not a failed search.
-      flat <- attr(b, "flat")
-      if (!is.null(flat)) {
-        b[is.na(b) & flat] <- c(-Inf, Inf)[is.na(b) & flat]
-      }
+      # Both sides are open for an intercept that is the mean of one cell's
+      # logit at -Inf and another's at +Inf (sum-to-zero coding), say.
       if (all(is.infinite(b))) both_open <- c(both_open, tm)
-      ci[tm, ] <- as.numeric(b)
+      ci[tm, ] <- b
       row_method[tm] <- "profile"
     }
     one_side <- setdiff(diverged, both_open)
@@ -1128,7 +1122,7 @@ anova_glm <- function(data, response, groups,
     }
     if (length(both_open) > 0L) {
       notes <- c(notes, sprintf(
-        "The estimate of %s has diverged (separation or a zero-count cell), and its likelihood profile never reaches the cutoff on either side (it stays flat as far as it was searched): the data rule out no value of it, so its interval is (-Inf, Inf).",
+        "The estimate of %s has diverged (separation or a zero-count cell), and its likelihood profile never reaches the cutoff on either side (it stays flat): the data rule out no value of it, so its interval is (-Inf, Inf).",
         paste(gsub("`", "", both_open, fixed = TRUE), collapse = ", ")))
     }
     open <- setdiff(open, diverged)

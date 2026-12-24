@@ -404,3 +404,121 @@ test_that("a comma decimal mark, numeric references and ordered factors are hand
   expect_identical(geom1(), "GeomLine")
   expect_identical(geom1(reference = list(o = "mid")), "GeomPoint")
 })
+
+# --- Wald tests of confounded factors --------------------------------------
+
+test_that("the Wald test of a confounded factor covers only what is estimable", {
+  set.seed(1)
+  d <- expand.grid(r = 1:10, a = factor(1:4), b = factor(1:3))
+  d <- d[!(d$a == 4 & d$b != 3) & !(d$a != 4 & d$b == 3), ]
+  d$y <- rnorm(nrow(d))
+  d$k <- rpois(nrow(d), c(20, 20, 40)[d$b])      # a has no effect
+  wald <- anova_glm(d, "y", c("a", "b"), interaction = FALSE,
+                    test_statistic = "Wald", plots = FALSE)$anova
+  f <- anova_glm(d, "y", c("a", "b"), interaction = FALSE, plots = FALSE)$anova
+  expect_equal(wald$df, c(2, 1))
+  expect_equal(wald$statistic[1:2], (f$df * f$statistic)[1:2])
+  for (v in c("model", "HC3")) {
+    r <- anova_count(d, "k", c("a", "b"), model = "poisson", interaction = FALSE,
+                     test_statistic = "Wald", vcov_type = v, plots = FALSE)$anova
+    expect_equal(r$df[1], 2)
+    expect_gt(r$p_value[1], 0.05)
+  }
+})
+
+test_that("the estimable Wald tests are car's when nothing is aliased", {
+  set.seed(2)
+  d <- expand.grid(r = 1:5, a = factor(1:3), b = factor(1:2), c = factor(1:2))
+  d <- d[-(1:3), ]
+  d$k <- rpois(nrow(d), 5)
+  fit <- glm(k ~ a * b + c, poisson, d)
+  a <- car::Anova(fit, type = "II", test.statistic = "Wald")
+  w <- .wald_type2(fit)
+  expect_equal(w$Df, a$Df)
+  expect_equal(w$Chisq, a$Chisq)
+})
+
+# --- Open and finite interval ends -----------------------------------------
+
+two_way <- function(s, n) {
+  g <- expand.grid(a = factor(1:3), b = factor(1:2))
+  do.call(rbind, lapply(1:6, function(k) {
+    data.frame(a = g$a[k], b = g$b[k], y = rep(1:0, c(s[k], n[k] - s[k])))
+  }))
+}
+ends <- function(s, n, link, ...) {
+  ct <- anova_glm(two_way(s, n), "y", c("a", "b"), binomial(link),
+                  interaction = TRUE, plots = FALSE, ...)$assumptions$coefficients
+  rownames(ct) <- ct$term
+  ct
+}
+
+test_that("a finite end is found where the refits beyond it fail", {
+  ct <- ends(c(7, 10, 0, 10, 1, 5), c(10, 14, 13, 17, 7, 19), "cloglog")
+  expect_equal(ct["a3", "conf_high"], -1.9427, tolerance = 1e-4)
+  ct <- ends(c(7, 3, 0, 0, 5, 10), c(15, 16, 14, 11, 10, 18), "cloglog")
+  expect_equal(ct["b2", "conf_high"], -1.13664, tolerance = 1e-4)
+  expect_equal(ct["a3:b2", "conf_low"], 4.32144, tolerance = 1e-4)
+  d <- data.frame(g = rep(c("a", "b", "c"), each = 20),
+                  y = c(rep(0, 20), rep(1:0, c(8, 12)), rep(1:0, c(14, 6))))
+  ct <- anova_glm(d, "y", "g", binomial("log"), plots = FALSE)$assumptions$coefficients
+  expect_equal(ct$conf_high[1], log(1 - exp(-qchisq(0.95, 1) / 40)), tolerance = 1e-4)
+})
+
+test_that("ends the data leave open are open, whichever way cells diverge", {
+  ct <- ends(c(19, 0, 8, 8, 6, 3), c(19, 13, 12, 8, 13, 18), "probit")
+  expect_equal(unlist(ct["a2:b2", c("conf_low", "conf_high")], use.names = FALSE),
+               c(-Inf, Inf))
+  # sum-to-zero coding: b1 holds a sixth of each diverged cell
+  ct <- ends(c(20, 9, 0, 6, 0, 6), c(20, 20, 11, 14, 6, 7), "probit", type = "III")
+  expect_equal(ct["(Intercept)", "conf_high"], Inf)
+  expect_equal(ct["b1", "conf_low"], -Inf)
+  expect_true(is.finite(ct["a1", "conf_low"]))
+})
+
+test_that(".open_sides() follows the empty and full cells", {
+  X <- model.matrix(~ g, data.frame(g = factor(1:4)))
+  y <- c(0.5, 0, 1, 0.3)
+  expect_equal(.open_sides(X, y, 1, binomial()), c(FALSE, FALSE))
+  expect_equal(.open_sides(X, y, 2, binomial()), c(TRUE, FALSE))
+  expect_equal(.open_sides(X, y, 3, binomial()), c(FALSE, TRUE))
+  expect_equal(.open_sides(X, y, 4, binomial()), c(FALSE, FALSE))
+  # against an empty reference cell another empty cell can go either way
+  expect_equal(.open_sides(X, c(0, 0, 1, 0.3), 2, binomial()), c(TRUE, TRUE))
+  # a full cell has a finite predictor under a log link
+  expect_equal(.open_sides(X, y, 3, binomial("log")), c(FALSE, FALSE))
+})
+
+test_that("a diverged cauchit fit does not claim an unidentified coefficient", {
+  d <- data.frame(g = rep(c("a", "b", "c"), each = 20),
+                  y = c(rep(0, 20), rep(1:0, c(8, 12)), rep(1:0, c(14, 6))))
+  r <- anova_glm(d, "y", "g", binomial("cauchit"), plots = FALSE)
+  ct <- r$assumptions$coefficients
+  expect_equal(ct$conf_high[2:3], c(Inf, Inf))
+  expect_false(any(ct$conf_low[2:3] %in% -Inf))
+  expect_false(any(grepl("rule out no value", r$notes)))
+})
+
+# --- Separation notes ------------------------------------------------------
+
+test_that("a zero cell under a square-root link is not called unidentified", {
+  set.seed(1)
+  p <- data.frame(g = rep(c("a", "b", "c"), each = 20), y = c(rep(0, 20), rpois(40, 3)))
+  n <- anova_glm(p, "y", "g", poisson("sqrt"), plots = FALSE)$notes
+  expect_true(any(grepl("No events were observed", n)))
+  expect_false(any(grepl("not identified", n)))
+})
+
+test_that("separation is seen with no residual degrees of freedom", {
+  q <- data.frame(g = c("a", "b", "c"), y = c(0.3, 0, 0.5), n = 20)
+  r <- anova_glm(q, "y", "g", quasibinomial(), weights = "n", plots = FALSE)
+  expect_true(any(grepl("separation detected", r$notes)))
+})
+
+test_that("a rate ratio of two empty cells is open on both sides past the cap", {
+  s <- data.frame(s = factor(rep(1:62, each = 4)))
+  s$y <- rep(1:4, 62) * (as.integer(s$s) > 2)
+  e <- anova_count(s, "y", "s", model = "poisson", plots = FALSE, posthoc = FALSE)$effect_sizes
+  expect_equal(c(e$conf_low[1], e$conf_high[1]), c(0, Inf))
+  expect_equal(c(e$conf_low[2], e$conf_high[2]), c(NA, Inf))
+})

@@ -505,40 +505,12 @@
 #' @noRd
 .check_separation <- function(fit, test_statistic = "LR") {
   fam <- tryCatch(stats::family(fit)$family, error = function(e) "")
-  is_count <- inherits(fit, "negbin") ||
-    fam %in% c("poisson", "quasipoisson") || grepl("^Negative Binomial", fam)
-  co <- stats::coef(fit)
-  ok <- !is.na(co)
-  X <- tryCatch(stats::model.matrix(fit), error = function(e) NULL)
-  V <- tryCatch(suppressWarnings(stats::vcov(fit)), error = function(e) NULL)
-  if (is.null(X) || is.null(V) || !any(ok)) return(character(0))
-  keep <- intersect(names(co)[ok], intersect(colnames(X), colnames(V)))
-  X <- X[, keep, drop = FALSE]
-  V <- V[keep, keep, drop = FALSE]
-  phi <- if (.estimates_dispersion(fit)) {
-    tryCatch(summary(fit)$dispersion, error = function(e) 1)
-  } else 1
-  if (!isTRUE(is.finite(phi) && phi > 0)) phi <- 1
-  V <- V / phi
-  mu <- as.vector(stats::fitted(fit))
-  # d(logit mu) / d(eta), or d(log mu) / d(eta)
-  slope <- abs(stats::family(fit)$mu.eta(as.vector(fit$linear.predictors))) /
-    (if (is_count) mu else mu * (1 - mu))
-  slope[!is.finite(slope)] <- 1
-  far <- if (is_count) mu < exp(-5) else mu < stats::plogis(-5) | mu > stats::plogis(5)
-  XV <- X %*% V
-  se <- slope * sqrt(pmax(rowSums(XV * X), 0))
-  y <- as.vector(fit$y)
-  at_edge <- if (length(y) != nrow(X)) FALSE else if (is_count) y == 0 else y == 0 | y == 1
-  work <- as.vector(fit$weights) * as.vector(fit$residuals)
-  step <- if (length(work) == nrow(X) && all(is.finite(work)) && isTRUE(fit$converged)) {
-    slope * abs(drop(XV %*% crossprod(X, work)))
-  } else 0
-  pw <- fit$prior.weights
-  used <- if (length(pw) == nrow(X)) pw > 0 else TRUE
-  flag <- used & ((far & is.finite(se) & se > 10) |
-                    (at_edge & is.finite(step) & step > 0.5))
-  if (!any(flag)) return(character(0))
+  is_count <- .is_count_fit(fit)
+  found <- .diverged_rows(fit)
+  if (is.null(found)) return(character(0))
+  X <- found$X
+  V <- found$V
+  flag <- found$flag
 
   mf <- tryCatch(stats::model.frame(fit), error = function(e) NULL)
   cells <- if (!is.null(mf)) {
@@ -551,7 +523,7 @@
   where <- if (length(cells) > 0L) .abbrev(unname(cells), 5L) else
     sprintf("%d cell(s) of the design", nrow(unique(X[flag, , drop = FALSE])))
 
-  co_ok <- co[keep]
+  co_ok <- stats::coef(fit)[colnames(X)]
   se_co <- sqrt(pmax(diag(V), 0))
   # Coefficients are worth naming only under treatment coding, where each one
   # is a level against its reference; a sum-to-zero or polynomial coefficient
@@ -583,6 +555,13 @@
     if (is_count) "The likelihood-ratio omnibus test remains usable." else
       "With events this sparse the likelihood-ratio omnibus test is also liberal."
   }
+  if (is_count && !identical(stats::family(fit)$link, "log")) {
+    return(paste0(
+      "No events were observed in ", where, ", so the fitted mean there is ",
+      "numerically zero, the boundary of its range. The standard error, interval ",
+      "and tests of that cell and of comparisons with it assume an estimate away ",
+      "from the boundary and are unreliable. ", omnibus))
+  }
   if (is_count) {
     return(paste0(
       "No events were observed in ", where, ", so the fitted rate there is ",
@@ -604,6 +583,78 @@
     "marginal probability and the comparisons involving it. ", omnibus,
     if (logit) " Consider a penalised fit such as logistf::logistf(), or collapsing" else
       " Consider a penalised fit, or collapsing", " the offending level.")
+}
+
+#' Is this a fit of counts?
+#' @noRd
+.is_count_fit <- function(fit) {
+  fam <- tryCatch(stats::family(fit)$family, error = function(e) "")
+  inherits(fit, "negbin") ||
+    fam %in% c("poisson", "quasipoisson") || grepl("^Negative Binomial", fam)
+}
+
+#' The rows of a fit whose predictor has run off to the boundary
+#'
+#' The rule is the one \code{.check_separation()} describes.
+#' @return \code{NULL} when there are none, else the design matrix \code{X} and
+#'   unscaled covariance \code{V} of the estimated coefficients, the logical
+#'   \code{flag} of the diverged rows, and \code{used}, the rows with weight.
+#' @noRd
+.diverged_rows <- function(fit) {
+  is_count <- .is_count_fit(fit)
+  co <- stats::coef(fit)
+  ok <- !is.na(co)
+  X <- tryCatch(stats::model.matrix(fit), error = function(e) NULL)
+  # at a dispersion of 1, and defined with no residual degrees of freedom
+  V <- tryCatch(suppressWarnings(stats::summary.glm(fit)$cov.unscaled),
+                error = function(e) NULL)
+  if (is.null(X) || is.null(V) || !any(ok)) return(NULL)
+  keep <- intersect(names(co)[ok], intersect(colnames(X), colnames(V)))
+  X <- X[, keep, drop = FALSE]
+  V <- V[keep, keep, drop = FALSE]
+  mu <- as.vector(stats::fitted(fit))
+  # d(logit mu) / d(eta), or d(log mu) / d(eta)
+  slope <- abs(stats::family(fit)$mu.eta(as.vector(fit$linear.predictors))) /
+    (if (is_count) mu else mu * (1 - mu))
+  slope[!is.finite(slope)] <- 1
+  far <- if (is_count) mu < exp(-5) else mu < stats::plogis(-5) | mu > stats::plogis(5)
+  XV <- X %*% V
+  se <- slope * sqrt(pmax(rowSums(XV * X), 0))
+  y <- as.vector(fit$y)
+  at_edge <- if (length(y) != nrow(X)) FALSE else if (is_count) y == 0 else y == 0 | y == 1
+  work <- as.vector(fit$weights) * as.vector(fit$residuals)
+  step <- if (length(work) == nrow(X) && all(is.finite(work)) && isTRUE(fit$converged)) {
+    slope * abs(drop(XV %*% crossprod(X, work)))
+  } else 0
+  pw <- fit$prior.weights
+  used <- if (length(pw) == nrow(X)) pw > 0 else TRUE
+  flag <- used & ((far & is.finite(se) & se > 10) |
+                    (at_edge & is.finite(step) & step > 0.5))
+  if (!any(flag)) return(NULL)
+  list(X = X, V = V, flag = flag, used = rep_len(used, nrow(X)))
+}
+
+#' The coefficients a diverged cell leaves without a finite estimate
+#'
+#' Those the remaining rows do not determine. The size of a standard error
+#' does not settle it: under sum-to-zero coding a coefficient holds only a
+#' fraction of a diverged cell's predictor, and the same fraction of its
+#' standard error.
+#' @noRd
+.diverged_coefficients <- function(fit) {
+  if (!stats::family(fit)$link %in% c("logit", "probit", "cloglog", "cauchit", "log")) {
+    return(character(0))
+  }
+  d <- .diverged_rows(fit)
+  if (is.null(d)) return(character(0))
+  size <- sqrt(colSums(d$X^2))
+  X <- sweep(unique(d$X[d$used & !d$flag, , drop = FALSE]), 2L, size, "/")
+  if (nrow(X) == 0L) return(colnames(d$X))
+  s <- svd(X, nu = 0L, nv = ncol(X))
+  rank <- sum(s$d > 1e-7 * s$d[1L])
+  if (rank == ncol(X)) return(character(0))
+  loose <- s$v[, seq_len(ncol(X)) > rank, drop = FALSE]
+  colnames(d$X)[rowSums(loose^2) > 1e-8]
 }
 
 #' Has a coefficient's standard error run away?
