@@ -33,6 +33,7 @@ decisions behind the defaults.
   results depended on the order of `groups`. `$model` is now the
   multivariate `mlm`. With covariates, covariates are centred and a
   multivariate homogeneity-of-slopes test is reported in `$slopes_test`.
+
 - **ANCOVA** gains `interaction`, defaulting to `TRUE`: with several
   grouping factors their interaction is fitted, and the slopes test and
   simple slopes follow the cells. `vcov_type` now reaches the F tests
@@ -40,6 +41,7 @@ decisions behind the defaults.
   mean in `$emmeans`. A design with more coefficients than rows (say,
   the full factorial of three 22-level factors on 300 rows) is refused
   at once, naming the remedy.
+
 - **Marginal means and comparisons.** For an additive multi-factor model
   (`interaction = FALSE`) they are reported per factor, with a `term`
   column, instead of for every cell of the grid. Empty cells are left
@@ -52,6 +54,7 @@ decisions behind the defaults.
   function says that the comparisons and the plot were skipped. A
   grouping column named like a result column (`se`, `estimate`, …) no
   longer overwrites a statistic.
+
 - **Effect sizes.**
   [`anova_welch()`](https://elkronos.github.io/anovakit/reference/anova_welch.md)
   standardises by the average of the two group variances, with the
@@ -66,6 +69,7 @@ decisions behind the defaults.
   with `factor` and `comparison` columns. McFadden’s R squared is
   reported only for binomial, Poisson and negative binomial families,
   and is invariant to aggregation.
+
 - **Weights.** Zero-weight rows are dropped and counted in `$n_removed`.
   [`anova_bin()`](https://elkronos.github.io/anovakit/reference/anova_bin.md)’s
   null model, model-versus-null test and proportion table use the
@@ -81,47 +85,117 @@ decisions behind the defaults.
   are those of the data expanded to one row per observation. Before,
   robust standard errors of a frequency table were an order of magnitude
   too large.
+
 - **Intervals.** Profile intervals use t cut-offs when the dispersion is
   estimated. Under separation or a zero-count cell an interval is open
   on the side the estimate diverged in, and its finite end is profiled
   directly, in every GLM family; the other coefficients keep their
   profile intervals.
+
 - **Robust standard errors** fall back to model-based ones, with a note,
   at the boundary (separation, an all-zero group) and at leverage 1 (a
   single-observation cell, where HC0 and HC1 give a zero standard
   error).
+
 - **Separation** is detected whatever the contrasts, and zero-count
   cells in count models are flagged.
+
 - **Repeated measures.** Sphericity corrections are computed directly
   when afex cannot supply them, so an uncorrected p-value is never
   labelled “GG”; `observed` reaches generalised eta squared; normality
   is tested per within-subject cell; `$residuals` follow `$data_used`;
   column names of any kind work; `...` accepts only `fun_aggregate`,
   `observed`, `type` and `anova_table = list(p_adjust_method = )`.
+
 - **Count models.** An explicit `model = "negbin"` that cannot be fitted
   is an error rather than a silent switch to quasi-Poisson; the theta
   and overdispersion notes state the size of the problem they describe.
+
 - **Kruskal-Wallis** keeps infinite values (ranks can use them), counts
   ties on the ranks, and
   [`anova_welch()`](https://elkronos.github.io/anovakit/reference/anova_welch.md)/[`anova_kw()`](https://elkronos.github.io/anovakit/reference/anova_kw.md)
   label a combined grouping “A x B cells”.
+
 - **Input.** Non-ASCII group labels no longer crash in UTF-8 sessions;
   an explicit `NA` factor level counts as missing; distinct values that
   print alike stay distinct groups; colliding cell labels, a column in
   two roles, and the names `Residuals` and `(Intercept)` are refused.
+
 - **Printing.** [`summary()`](https://rdrr.io/r/base/summary.html)
   returns a `summary.anovakit_fit` object and shows the method’s own
   tables; counts are not rounded; p-values below machine precision print
   as such, and Tukey, Dunnett and Sidak p-values below the precision of
   their computation print as a bound; the omnibus heading names the
   test.
+
 - **The stored model** can be refitted directly:
   `update(fit$model, . ~ 1)`,
   [`step()`](https://rdrr.io/r/stats/step.html) and
   [`lmtest::lrtest()`](https://rdrr.io/pkg/lmtest/man/lrtest.html) work
   on `fit$model` from any frame.
+
 - **Packaging.** `ggplot2 (>= 3.4.0)` and `testthat (>= 3.1.8)` are
   declared.
+
+- **Independence of units and links.**
+
+  - Separation and zero-count cells are recognised whatever the link
+    (probit and complementary log-log included), the units of an
+    exposure and the size of the other counts. Before, an undetected one
+    gave spurious p-values with `vcov_type` set, or intervals finite on
+    the wrong side.
+  - A model with a cell of no events beside large counts, or in a
+    frequency table of a million observations, is fitted until that cell
+    has converged; [`glm()`](https://rdrr.io/r/stats/glm.html) stops
+    short of it, which gave false p-values and intervals.
+  - With an empty cell or another aliased coefficient, marginal means,
+    comparisons and slopes no longer depend on the units of a covariate.
+    Before, large or small units could drop estimable means, invent a
+    mean for an empty cell, or stop with an error.
+  - [`anova_rm()`](https://elkronos.github.io/anovakit/reference/anova_rm.md)
+    no longer reads small real error variance on a large level (dates,
+    timestamps) as zero.
+
+- **Estimability.** Scheffe’s adjustment counts only the estimable
+  comparisons of each factor; differences between means that are not
+  themselves estimable are reported when they can be; the covariate plot
+  draws no line for a cell whose line is not estimable.
+
+- **Confounded factors.** `test_statistic = "Wald"` tests the estimable
+  part of a term when some of its coefficients are aliased. With one
+  factor partly confounded with another it could count the other
+  factor’s effect as its own (always with a robust covariance), or stop
+  with an error.
+
+- **Open interval ends.** Which ends of a separated coefficient’s
+  interval are open is worked out from the empty and full cells, not
+  from how far a refit stays flat, for every contrast coding. Finite
+  ends that were `NA` under complementary log-log and log links are
+  found.
+
+- **Clearer refusals.** Named errors for an empty between-subject
+  combination in
+  [`anova_rm()`](https://elkronos.github.io/anovakit/reference/anova_rm.md),
+  a constant response in
+  [`anova_ancova()`](https://elkronos.github.io/anovakit/reference/anova_ancova.md),
+  list columns, `weights` given as a vector, and columns called `.` or
+  containing a backslash. Labelled (haven) columns work without haven
+  loaded, with SPSS missing codes treated as missing.
+  [`anova_welch()`](https://elkronos.github.io/anovakit/reference/anova_welch.md)
+  and
+  [`anova_kw()`](https://elkronos.github.io/anovakit/reference/anova_kw.md)
+  name a cell lost to missing values.
+
+- `test_statistic = "Wald"` works for a GLM with an empty cell.
+  Intervals of rate ratios with a zero-count cell are found much faster,
+  and for more than 50 of them only the open side is reported.
+
+- `reference` and `success` accept a number equal to a level however it
+  prints (`100000`), and `options(OutDec = ",")` no longer causes a
+  warning.
+
+- A Wald test that divides by an estimated dispersion says that it
+  treats it as known.
 
 ### Plots
 
@@ -138,6 +212,9 @@ decisions behind the defaults.
   and the plots article.
 - Marginal-means plots join the means of an ordered first factor with a
   line; an unordered factor’s means are points with error bars.
+- The marginal-means plot of an additive model keeps each factor’s own
+  level order, and the box plot of a frequency table draws its
+  observations.
 
 ### Documentation
 
