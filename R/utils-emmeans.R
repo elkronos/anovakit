@@ -851,12 +851,12 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
 #'   \code{NULL}, the grids being under \code{$univariate[[response]]}.
 #' @noRd
 .too_many_note <- function(n, limit, each = 1L) {
-  fmt <- function(x) format(x, scientific = FALSE, big.mark = ",")
+  fmt <- function(x) format(x, scientific = FALSE, big.mark = ",", decimal.mark = ".")
   sprintf("Pairwise comparisons were skipped: there would be %s%s, more than the %s this function computes by default (the time and memory emmeans needs grow with the fourth power of the number of cells). Compare a subset with emmeans::contrast() on %s, or set posthoc = FALSE.",
           fmt(n),
           if (each > 1) sprintf(" (%s for each of the %d responses)",
                                 fmt(n / each), as.integer(each)) else "",
-          format(limit, big.mark = ","),
+          format(limit, big.mark = ",", decimal.mark = "."),
           if (each > 1) "$univariate[[response]]$emmeans_object" else "$emmeans_object")
 }
 
@@ -971,7 +971,7 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
   if (freq_weights) {
     notes <- c(notes, sprintf(
       "The robust covariance (%s) treats each of the %s observations the frequency weights represent as a unit, as it would on the data expanded to one row per observation; computed row by row it would count each row as one unit with an inflated score, and overstate the standard errors.",
-      vcov_type, format(sum(w), big.mark = ",", scientific = FALSE)))
+      vcov_type, format(sum(w), big.mark = ",", decimal.mark = ".", scientific = FALSE)))
   } else if (!is.null(w) && any(w != 1)) {
     notes <- c(notes, "Robust standard errors treat each row as one independent unit, which is right for sampling or precision weights and for a row that is one binomial observation of several trials. If the weights instead count identical observations, expand the data to one row per observation first.")
   }

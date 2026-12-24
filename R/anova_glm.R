@@ -685,7 +685,7 @@ anova_glm <- function(data, response, groups,
     ci_method <- "wald"
     notes <- c(notes, sprintf(
       "The model has %d coefficients and %s rows, and profiling the likelihood of each coefficient refits the model many times, so the coefficient intervals are Wald intervals; give ci_method = \"profile\" explicitly to profile them.",
-      n_coef, format(n_rows, big.mark = ",")))
+      n_coef, format(n_rows, big.mark = ",", decimal.mark = ".")))
   }
   ci <- .coef_intervals(model, conf_level = conf_level,
                         ci_method = if (is.null(rv$matrix)) ci_method else "wald",
@@ -724,7 +724,7 @@ anova_glm <- function(data, response, groups,
       obs <- added$data
       if (!is.null(freq_n) && freq_n <= 2e5) {
         # each row of a frequency table stands for several observations
-        obs <- obs[rep(seq_len(nrow(obs)), obs[[weights]]), , drop = FALSE]
+        obs <- obs[rep(seq_len(nrow(obs)), round(obs[[weights]])), , drop = FALSE]
       } else if (!is.null(freq_n)) {
         notes <- c(notes, "The box plot shows one point per row of the frequency table, not per observation: the table stands for more than 200,000 observations.")
       }

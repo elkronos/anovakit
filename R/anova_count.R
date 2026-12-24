@@ -373,7 +373,7 @@ anova_count <- function(data, response, groups,
   if (freq_w) {
     notes <- c(notes, sprintf(
       "The weights in `%s` are whole numbers, so they are treated as frequency weights: each row stands for that many observations. The Pearson dispersion divides by the %s observations they represent minus the %d parameters, not by the %d rows, which would inflate it.",
-      weights, format(n_obs, big.mark = ","), pois$rank, nrow(d)))
+      weights, format(n_obs, big.mark = ",", decimal.mark = "."), pois$rank, nrow(d)))
   }
 
   fit <- pois
@@ -561,7 +561,7 @@ anova_count <- function(data, response, groups,
   if (freq_w && (model_type == "quasipoisson" || test_statistic == "F")) {
     notes <- c(notes, sprintf(
       "The model's residual degrees of freedom are counted in the %s observations the frequency weights represent, not the %d rows, so its estimated dispersion, F tests and intervals equal those of the data expanded to one row per observation.",
-      format(n_obs, big.mark = ","), nrow(d)))
+      format(n_obs, big.mark = ",", decimal.mark = "."), nrow(d)))
   }
 
   ## Marginal rates and pairwise incidence rate ratios ------------------------
@@ -622,7 +622,7 @@ anova_count <- function(data, response, groups,
       obs[[obs_resp]] <- obs[[response]] / obs[[offset]]
     }
     if (freq_w && sum(obs[[weights]]) <= 2e5) {
-      obs <- obs[rep(seq_len(nrow(obs)), obs[[weights]]), , drop = FALSE]
+      obs <- obs[rep(seq_len(nrow(obs)), round(obs[[weights]])), , drop = FALSE]
     } else if (freq_w) {
       notes <- c(notes, "The plot of observed counts shows one point per row of the frequency table, not per observation: the table stands for more than 200,000 observations.")
     }
@@ -1189,7 +1189,7 @@ anova_count <- function(data, response, groups,
     })
   }
   size <- if (is.finite(n_min)) sprintf("%s observation%s",
-                                        format(n_min, big.mark = ","),
+                                        format(n_min, big.mark = ",", decimal.mark = "."),
                                         if (n_min == 1) "" else "s") else NA
   calib <- if (is.finite(n_min) && n_min < 10) {
     sprintf("With %s in the smallest group, the likelihood-ratio tests and Wald intervals are markedly anti-conservative: at 5-10 observations per group, nominal 5%% tests reject roughly 10-15%% of true null hypotheses (2-3 times too often) and 95%% intervals, including the pairwise comparisons, cover only about 89-93%%. Treating theta as known explains only part of this; the rest is small-sample asymptotics. model = \"quasipoisson\" (F tests) is better calibrated at this size.",
@@ -1254,15 +1254,22 @@ anova_count <- function(data, response, groups,
     design <- list(X = got$X[, ok, drop = FALSE],
                    coef = stats::setNames(got$estimate[ok], colnames(got$X)[ok]))
     disp <- if (use_t) .dispersion(fit) else 1
+    # Each search refits the model a few dozen times; past the number of
+    # coefficients the other functions profile, only the open side is given.
+    too_many <- length(diverged) > .max_profiled_coefficients
     for (k in diverged) {
-      ends <- tryCatch(
+      ends <- if (too_many) {
+        if (got$estimate[k] < 0) c(-Inf, NA_real_) else c(NA_real_, Inf)
+      } else tryCatch(
         .separated_profile(fit, colnames(got$X)[k], conf_level,
                            cutoff = crit^2, dispersion = disp, design = design),
         error = function(e) c(NA_real_, NA_real_))
       lo[k] <- ends[1L]
       hi[k] <- ends[2L]
     }
-    note <- sprintf(
+    note <- if (too_many) sprintf(
+      "%d rate ratios involve a cell with no events, so their intervals are open on that side (0 or Inf). Finding the finite end of each refits the model many times, which is not done for more than %d of them, so that end is NA; collapse or drop the levels without events to get the others.",
+      length(diverged), as.integer(.max_profiled_coefficients)) else sprintf(
       "The rate ratio(s) for %s involve a cell with no events, so the interval is open on that side (0 or Inf). The finite end was found by profiling the likelihood directly, where a Wald interval would run from 0 to Inf%s%s.",
       paste(got$term[diverged], collapse = ", "),
       .unidentified_clause(got$term[diverged], lo[diverged], hi[diverged],

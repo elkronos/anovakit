@@ -320,11 +320,11 @@ anova_ancova <- function(data, response, groups, covariates,
     n_est <- r_g + length(covariates)
     if (n_est > nrow(d)) {
       .stopf("The model needs %s estimable coefficients but there are only %d rows, so it cannot be estimated: %s. Use interaction = FALSE (or a lower interaction order), fewer grouping variables, or fewer levels.",
-             format(n_est, big.mark = ","), nrow(d),
+             format(n_est, big.mark = ",", decimal.mark = "."), nrow(d),
              if (crossed) {
                sprintf("the observed level combinations of %s alone need %s",
                        paste(sprintf("`%s`", groups), collapse = ", "),
-                       format(r_g, big.mark = ","))
+                       format(r_g, big.mark = ",", decimal.mark = "."))
              } else "each level of a grouping variable needs its own coefficient")
     }
     # About 1000 columns for fewer rows than that already take tens of
@@ -333,9 +333,9 @@ anova_ancova <- function(data, response, groups, covariates,
     if (n_coef > 1000) {
       .stopf("The complete crossing of %s has %s level combinations, so the model has %s coefficients but there are only %d rows (%s of the combinations are observed). A model matrix that much wider than the data takes minutes to fit and summarise. Use interaction = FALSE (or a lower interaction order), fewer grouping variables, or fewer levels.",
              paste(sprintf("`%s`", groups), collapse = ", "),
-             format(n_cells, big.mark = ","), format(n_coef, big.mark = ","),
+             format(n_cells, big.mark = ",", decimal.mark = "."), format(n_coef, big.mark = ",", decimal.mark = "."),
              nrow(d), format(nlevels(base::interaction(d[groups], drop = TRUE)),
-                             big.mark = ","))
+                             big.mark = ",", decimal.mark = "."))
     }
   }
   .check_covariates_identified(d, covariates, groups, interaction)

@@ -51,7 +51,14 @@
   if (!is.null(test_statistic)) args$test.statistic <- test_statistic
   # A covariance for the coefficients rescales with them (by k^2), so Wald
   # tests built from it are unchanged by the rescaling too.
-  if (!is.null(vcov_matrix)) args$vcov. <- vcov_matrix * k^2
+  if (!is.null(vcov_matrix)) {
+    args$vcov. <- vcov_matrix * k^2
+  } else if (identical(test_statistic, "Wald") && inherits(mod, "glm") &&
+             anyNA(stats::coef(mod))) {
+    # car asks for vcov(mod), which has NA rows for aliased coefficients, and
+    # then cannot multiply it with the estimated ones.
+    args$vcov. <- stats::vcov(mod, complete = FALSE)
+  }
   args <- c(args, list(...))
   # car emits "Note: model has aliased coefficients" through message(), which
   # suppressWarnings() does not catch. The package promises not to write to the
@@ -66,7 +73,7 @@
   }
   if (k != 1 && "Sum Sq" %in% names(raw)) raw[["Sum Sq"]] <- raw[["Sum Sq"]] / k^2
   said <- got$said
-  if (!is.null(vcov_matrix)) {
+  if (!is.null(args$vcov.)) {
     # With a user-supplied covariance car's lm method names its F column "F"
     # and announces the covariance by deparsing it into a message.
     if ("F" %in% names(raw)) names(raw)[names(raw) == "F"] <- "F value"
@@ -757,7 +764,24 @@
       call$control <- .env_ref(env, "control_used")
     }
   }
-  eval(call, env)
+  fit <- eval(call, env)
+  if (is.null(family) || !is.null(control) || !inherits(fit, "glm")) return(fit)
+  # glm() stops when the deviance changes by less than 1e-8 of its size. With
+  # a large deviance (large counts, or a large frequency table) that is met
+  # while a cell with no events is still on its way to zero, with a standard
+  # error small enough to look like an estimate. The fit is then continued to
+  # the change a small data set would be held to.
+  dev <- fit$deviance
+  if (isTRUE(fit$converged) && isTRUE(dev > 1e3) &&
+      grepl("^(quasi)?(binomial|poisson)$|^Negative Binomial", stats::family(fit)$family) &&
+      length(.check_separation(fit)) > 0L) {
+    env$control_used <- stats::glm.control(epsilon = max(1e-14, 1e-6 / dev),
+                                           maxit = 100L)
+    call$control <- .env_ref(env, "control_used")
+    again <- tryCatch(suppressWarnings(eval(call, env)), error = function(e) NULL)
+    if (isTRUE(again$converged)) fit <- again
+  }
+  fit
 }
 
 #' A binomial family that starts its iterations from the overall proportion

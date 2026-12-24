@@ -407,7 +407,7 @@ anova_bin <- function(data, response, groups,
         lower = "conf_low", upper = "conf_high", conf_level = conf_level,
         title = sprintf("Estimated probability of %s = %s", response, success),
         ylab = "Probability",
-        ordered = is.ordered(data[[groups[1L]]]))
+        ordered = is.ordered(d[[groups[1L]]]))
     }
     if (is.null(plot_list$emmeans)) notes <- c(notes, .no_emm_plot_note())
   }
@@ -505,7 +505,7 @@ anova_bin <- function(data, response, groups,
   }
   x <- droplevels(x)
   if (!is.null(success)) {
-    success <- as.character(success)
+    success <- .match_level(success, observed)
     if (!success %in% observed) {
       .stopf("`success` = \"%s\" is not one of the observed levels of `%s`: %s.",
              success, name, paste(observed, collapse = ", "))
@@ -515,6 +515,21 @@ anova_bin <- function(data, response, groups,
     x <- factor(as.character(x), levels = c(setdiff(observed, success), success))
   }
   list(values = x, success = levels(x)[2L], notes = notes)
+}
+
+#' The level a value names
+#'
+#' A number may print differently from the level it is equal to:
+#' \code{as.character(100000)} is "1e+05", the level of an integer column
+#' "100000".
+#' @noRd
+.match_level <- function(value, levels) {
+  chr <- as.character(value)
+  if (is.numeric(value) && length(value) == 1L && !chr %in% levels) {
+    hit <- which(suppressWarnings(as.numeric(levels)) == value)
+    if (length(hit) == 1L) return(levels[hit])
+  }
+  chr
 }
 
 #' Apply user-supplied reference levels to grouping factors
@@ -528,7 +543,7 @@ anova_bin <- function(data, response, groups,
   .check_reference(reference, groups)
   notes <- character(0)
   for (g in names(reference)) {
-    ref <- as.character(reference[[g]])
+    ref <- .match_level(reference[[g]], levels(d[[g]]))
     if (!ref %in% levels(d[[g]])) {
       .stopf("Reference level \"%s\" not found in `%s`. Levels: %s.",
              ref, g, paste(levels(d[[g]]), collapse = ", "))
@@ -741,7 +756,8 @@ anova_bin <- function(data, response, groups,
   # meaningless on both sides. A standard error above 10 on the log-odds scale
   # does not occur for a coefficient the data identify.
   method <- rep(method_used, nrow(ct))
-  if ((method_used == "profile" || ci_method == "separated") && separated) {
+  # (also when confint() failed, which leaves Wald intervals for the others)
+  if (ci_method %in% c("profile", "separated") && separated) {
     flag <- which(ct$term != "(Intercept)" & is.finite(ct$estimate) &
                     is.finite(ct$se) & ct$se > 10)
     method[flag] <- "profile"
@@ -890,22 +906,24 @@ anova_bin <- function(data, response, groups,
   y <- model$y
   w <- model$prior.weights
   off0 <- if (is.null(model$offset)) 0 else model$offset
-  Xo <- X[, -j, drop = FALSE]
   start <- unname(co[keep][-j])
   fam <- stats::family(model)
+  small <- .collapse_cells(X, y, w, off0, fam, info = as.vector(model$weights))
+  X <- small$X; y <- small$y; w <- small$w; off0 <- small$offset
+  Xo <- X[, -j, drop = FALSE]
   logit <- fam$family %in% c("binomial", "quasibinomial") && fam$link == "logit"
   if (logit) {
     dmin <- .logit_deviance(drop(X %*% co[keep]) + off0, y, w)
     dev_at <- function(off) .logit_profile_deviance(Xo, y, w, off, start)
   } else {
-    dmin <- stats::deviance(model)
+    eta_fit <- drop(X %*% co[keep]) + off0
+    dmin <- sum(fam$dev.resids(y, fam$linkinv(eta_fit), w))
     # Moving the fixed coefficient pushes every row's predictor, and rows sent
     # past the boundary give a descent no slope to follow. The other
     # coefficients therefore start where they best keep the fitted predictor
     # in the rows that carry information; the diverged cell, which has almost
     # none, takes up the move.
-    eta_fit <- drop(X %*% co[keep]) + off0
-    info <- as.vector(model$weights)
+    info <- small$info
     info <- sqrt(info + 1e-12 * max(info))
     qro <- qr(Xo * info)
     start_at <- function(off) {
@@ -970,6 +988,51 @@ anova_bin <- function(data, response, groups,
   } else {
     structure(c(open_end, far_end), flat = c(FALSE, far_flat))
   }
+}
+
+#' Merge the rows of a GLM that share a fitted mean
+#'
+#' Rows with the same model-matrix row and offset have the same mean under
+#' every value of the coefficients, so in any GLM family their deviance is
+#' that of one row holding their weighted mean and total weight, plus a
+#' constant. Under a Poisson log link rows that differ only in the offset can
+#' be merged too, by adding up events and exposures. Differences in deviance,
+#' which are all a profile uses, are unchanged, and each refit then costs a
+#' row per cell rather than a row per observation.
+#' @param info working weights of the fit, summed the same way.
+#' @noRd
+.collapse_cells <- function(X, y, w, offset, fam, info) {
+  n <- nrow(X)
+  offset <- rep_len(offset, n)
+  rates <- fam$family %in% c("poisson", "quasipoisson") && fam$link == "log"
+  used <- w > 0
+  # Exact values: a pasted key would merge numbers equal to 15 digits.
+  parts <- lapply(seq_len(ncol(X)), function(k) X[, k])
+  if (!rates) parts <- c(parts, list(offset))
+  key <- rep(1L, n)
+  for (p in parts) {
+    code <- match(p, unique(p))
+    pair <- (key - 1) * max(code) + code
+    key <- match(pair, unique(pair))
+  }
+  X <- X[used, , drop = FALSE]
+  key <- key[used]
+  key <- match(key, unique(key))
+  first <- !duplicated(key)
+  add <- function(v) as.vector(rowsum(v, key, reorder = TRUE))
+  w <- w[used]; y <- y[used]; offset <- offset[used]; info <- add(info[used])
+  if (rates) {
+    top <- max(offset)
+    exposure <- add(w * exp(offset - top))
+    if (all(exposure > 0)) {
+      return(list(X = X[first, , drop = FALSE], y = add(w * y),
+                  w = rep(1, sum(first)), offset = log(exposure) + top, info = info))
+    }
+    return(list(X = X, y = y, w = w, offset = offset, info = info[key]))
+  }
+  total <- add(w)
+  list(X = X[first, , drop = FALSE], y = add(w * y) / total, w = total,
+       offset = offset[first], info = info)
 }
 
 #' Deviance of a logistic model for a 0/1 response, from its linear predictor

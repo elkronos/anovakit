@@ -317,3 +317,90 @@ test_that("each panel of the additive means plot keeps its factor's order", {
   labs <- lapply(b$layout$panel_params, function(p) as.character(p$x$get_labels()))
   expect_identical(labs, list(c("no", "yes"), c("yes", "no", "maybe")))
 })
+
+# Large deviances, aliased Wald tests, cost ------------------------------------------
+
+test_that("a cell with no events converges beside a very large total", {
+  # exact interval end: level a's log-odds is a nuisance, 1000 non-events in c
+  exact <- function(N) {
+    dev <- function(a) -2 * (N * .3 * log(stats::plogis(a)) + N * .7 * log(stats::plogis(-a)))
+    a0 <- stats::qlogis(.3)
+    gap <- function(b) stats::optimize(function(a)
+      dev(a) - dev(a0) - 2000 * stats::plogis(-(a + b), log.p = TRUE),
+      a0 + c(-.1, .1), tol = 1e-12)$objective - stats::qchisq(.95, 1)
+    exp(stats::uniroot(gap, c(-9, 0), tol = 1e-10)$root)
+  }
+  for (N in c(1e5, 1e6, 1e7)) {
+    b <- data.frame(g = rep(c("a", "b", "c"), c(2, 2, 1)), y = c(0, 1, 0, 1, 0),
+                    n = c(N * .7, N * .3, N * .6, N * .4, 1000))
+    fit <- anova_bin(b, "y", "g", weights = "n", plots = FALSE)
+    row <- fit$effect_sizes[2L, ]
+    expect_identical(row$conf_low, 0)
+    expect_equal(row$conf_high, exact(N), tolerance = 1e-4, info = N)
+    expect_true(any(grepl("separation detected", fit$notes)))
+  }
+  skip_if_not_installed("sandwich")
+  d <- withr::with_seed(1, data.frame(
+    g = rep(c("a", "b", "c"), each = 50), y = c(stats::rnbinom(100, mu = 1e5, size = 2), rep(0, 50))))
+  fit <- anova_count(d, "y", "g", model = "poisson", vcov_type = "HC1", plots = FALSE)
+  # a zero cell of 50 rows: its rate is below cutoff / (2 * 50)
+  expect_equal(fit$effect_sizes$conf_high[2L],
+               stats::qchisq(.95, 1) / 100 / mean(d$y[1:50]), tolerance = 1e-4)
+  expect_gt(fit$effect_sizes$p_value[2L], 0.9)
+})
+
+test_that("a Wald test of a GLM with an empty cell is computed", {
+  d <- withr::with_seed(2, {
+    d <- expand.grid(a = letters[1:3], b = LETTERS[1:3], i = 1:12)
+    d <- d[!(d$a == "c" & d$b == "C"), ]
+    d$y <- stats::rpois(nrow(d), 4)
+    d
+  })
+  m <- stats::glm(y ~ a * b, stats::poisson(), data = d)
+  b <- stats::coef(m)
+  k <- names(b)[grepl(":", names(b)) & !is.na(b)]
+  ref <- drop(b[k] %*% solve(stats::vcov(m)[k, k], b[k]))
+  got <- anova_count(d, "y", c("a", "b"), interaction = TRUE, test_statistic = "Wald",
+                     model = "poisson", plots = FALSE)$anova
+  expect_equal(got$statistic[3L], ref, tolerance = 1e-6)
+  expect_identical(got$df[3L], 3)
+})
+
+test_that("merging the rows of a cell leaves every profile unchanged", {
+  d <- withr::with_seed(3, data.frame(g = gl(3, 20), e = stats::runif(60, 1, 5),
+                                      w = sample(1:3, 60, TRUE)))
+  d$y <- withr::with_seed(4, stats::rpois(60, 2 * d$e)) * (d$g != 1)
+  X <- stats::model.matrix(~ g, d)
+  for (fam in list(stats::poisson(), stats::quasipoisson(), MASS::negative.binomial(2))) {
+    s <- .collapse_cells(X, d$y, d$w, log(d$e), fam, rep(1, 60))
+    if (fam$family != "Negative Binomial(2)") expect_identical(nrow(s$X), 3L)
+    dev <- function(X, y, w, off, b) sum(fam$dev.resids(y, exp(drop(X %*% b) + off), w))
+    b1 <- c(-3, 3.4, 3.8); b2 <- c(-1, 2, 1.5)
+    expect_equal(dev(s$X, s$y, s$w, s$offset, b1) - dev(s$X, s$y, s$w, s$offset, b2),
+                 dev(X, d$y, d$w, log(d$e), b1) - dev(X, d$y, d$w, log(d$e), b2))
+  }
+})
+
+test_that("many zero-count rate ratios are not profiled", {
+  d <- data.frame(s = factor(rep(1:60, each = 4)))
+  d$y <- withr::with_seed(5, stats::rpois(240, 3) + 1) * (as.integer(d$s) > 1)
+  fit <- anova_count(d, "y", "s", model = "poisson", plots = FALSE, posthoc = FALSE)
+  expect_true(all(is.na(fit$effect_sizes$conf_low) & fit$effect_sizes$conf_high == Inf))
+  expect_true(any(grepl("not done for more than 50", fit$notes)))
+})
+
+test_that("a comma decimal mark, numeric references and ordered factors are handled", {
+  d <- withr::with_seed(6, data.frame(g = rep(c("a", "b"), each = 30),
+                                      k = stats::rnbinom(60, mu = 5, size = 1)))
+  withr::with_options(list(OutDec = ",", warn = 2),
+                      expect_no_error(anova_count(d, "k", "g", plots = FALSE)))
+  b <- data.frame(dose = rep(c(50000L, 100000L, 200000L), each = 40))
+  b$y <- withr::with_seed(7, stats::rbinom(120, 1, .5))
+  expect_identical(
+    anova_bin(b, "y", "dose", reference = list(dose = 100000), plots = FALSE)$effect_sizes$comparison,
+    c("50000 vs 100000", "200000 vs 100000"))
+  b$o <- factor(rep(c("lo", "mid", "hi"), each = 40), levels = c("lo", "mid", "hi"), ordered = TRUE)
+  geom1 <- function(...) class(anova_bin(b, "y", "o", ...)$plots$emmeans$layers[[1L]]$geom)[1L]
+  expect_identical(geom1(), "GeomLine")
+  expect_identical(geom1(reference = list(o = "mid")), "GeomPoint")
+})

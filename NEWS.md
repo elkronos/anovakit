@@ -92,6 +92,9 @@ behind the defaults.
     and complementary log-log included), the units of an exposure and the size
     of the other counts. Before, an undetected one gave spurious p-values with
     `vcov_type` set, or intervals finite on the wrong side.
+  * A model with a cell of no events beside large counts, or in a frequency table
+    of a million observations, is fitted until that cell has converged; `glm()`
+    stops short of it, which gave false p-values and intervals.
   * With an empty cell or another aliased coefficient, marginal means,
     comparisons and slopes no longer depend on the units of a covariate. Before,
     large or small units could drop estimable means, invent a mean for an empty
@@ -107,6 +110,11 @@ behind the defaults.
   given as a vector, and columns called `.` or containing a backslash. Labelled
   (haven) columns work without haven loaded, with SPSS missing codes treated as
   missing. `anova_welch()` and `anova_kw()` name a cell lost to missing values.
+* `test_statistic = "Wald"` works for a GLM with an empty cell. Intervals of
+  rate ratios with a zero-count cell are found much faster, and for more than 50
+  of them only the open side is reported.
+* `reference` and `success` accept a number equal to a level however it prints
+  (`100000`), and `options(OutDec = ",")` no longer causes a warning.
 * A Wald test that divides by an estimated dispersion says that it treats it as
   known.
 
