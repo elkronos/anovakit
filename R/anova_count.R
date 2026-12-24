@@ -251,6 +251,7 @@ anova_count <- function(data, response, groups,
   .check_adjust(adjust, .adjust_choices(), "adjust")
   data <- .as_df(data)
   .check_name(response, "response")
+  if (!is.null(weights)) .check_name(weights, "weights")
   .check_names(groups, "groups")
   .check_columns(data, response, "Response column")
   .check_columns(data, groups, "Grouping column(s)")
@@ -372,7 +373,7 @@ anova_count <- function(data, response, groups,
   if (freq_w) {
     notes <- c(notes, sprintf(
       "The weights in `%s` are whole numbers, so they are treated as frequency weights: each row stands for that many observations. The Pearson dispersion divides by the %s observations they represent minus the %d parameters, not by the %d rows, which would inflate it.",
-      weights, format(n_obs, big.mark = ","), pois$rank, nrow(d)))
+      weights, format(n_obs, big.mark = ",", decimal.mark = "."), pois$rank, nrow(d)))
   }
 
   fit <- pois
@@ -517,6 +518,9 @@ anova_count <- function(data, response, groups,
                              model_type == "quasipoisson" || test_statistic == "F")
   }
   notes <- c(notes, av$note)
+  if (identical(test_statistic, "Wald") && is.null(rv$matrix)) {
+    notes <- c(notes, .wald_dispersion_note(fit))
+  }
   # An F test on a Poisson or negative binomial fit gets its own note below,
   # which also says which covariance it uses.
   f_note <- test_statistic == "F" && model_type != "quasipoisson"
@@ -557,7 +561,7 @@ anova_count <- function(data, response, groups,
   if (freq_w && (model_type == "quasipoisson" || test_statistic == "F")) {
     notes <- c(notes, sprintf(
       "The model's residual degrees of freedom are counted in the %s observations the frequency weights represent, not the %d rows, so its estimated dispersion, F tests and intervals equal those of the data expanded to one row per observation.",
-      format(n_obs, big.mark = ","), nrow(d)))
+      format(n_obs, big.mark = ",", decimal.mark = "."), nrow(d)))
   }
 
   ## Marginal rates and pairwise incidence rate ratios ------------------------
@@ -618,7 +622,7 @@ anova_count <- function(data, response, groups,
       obs[[obs_resp]] <- obs[[response]] / obs[[offset]]
     }
     if (freq_w && sum(obs[[weights]]) <= 2e5) {
-      obs <- obs[rep(seq_len(nrow(obs)), obs[[weights]]), , drop = FALSE]
+      obs <- obs[rep(seq_len(nrow(obs)), round(obs[[weights]])), , drop = FALSE]
     } else if (freq_w) {
       notes <- c(notes, "The plot of observed counts shows one point per row of the frequency table, not per observation: the table stands for more than 200,000 observations.")
     }
@@ -1185,7 +1189,7 @@ anova_count <- function(data, response, groups,
     })
   }
   size <- if (is.finite(n_min)) sprintf("%s observation%s",
-                                        format(n_min, big.mark = ","),
+                                        format(n_min, big.mark = ",", decimal.mark = "."),
                                         if (n_min == 1) "" else "s") else NA
   calib <- if (is.finite(n_min) && n_min < 10) {
     sprintf("With %s in the smallest group, the likelihood-ratio tests and Wald intervals are markedly anti-conservative: at 5-10 observations per group, nominal 5%% tests reject roughly 10-15%% of true null hypotheses (2-3 times too often) and 95%% intervals, including the pairwise comparisons, cover only about 89-93%%. Treating theta as known explains only part of this; the rest is small-sample asymptotics. model = \"quasipoisson\" (F tests) is better calibrated at this size.",
@@ -1243,22 +1247,34 @@ anova_count <- function(data, response, groups,
   # interval from its huge standard error runs from 0 to Inf. The profile
   # likelihood is open only on the side the estimate diverged in; its finite
   # end is found directly on the treatment-coded design of the same fit.
-  diverged <- which(separated & is.finite(got$se) & got$se > 10 &
+  diverged <- which(separated & .runaway_se(got$se, fit) &
                       got$term != "(Intercept)")
   if (length(diverged) > 0L && is.finite(crit)) {
     ok <- !is.na(got$estimate)
     design <- list(X = got$X[, ok, drop = FALSE],
                    coef = stats::setNames(got$estimate[ok], colnames(got$X)[ok]))
     disp <- if (use_t) .dispersion(fit) else 1
+    # Each search refits the model a few dozen times; past the number of
+    # coefficients the other functions profile, only the open side is given.
+    too_many <- length(diverged) > .max_profiled_coefficients
+    # One more Newton step moves a diverged log rate ratio a unit further its
+    # way; one between two cells without events stays where it is, and nothing
+    # is known about it.
+    onward <- if (too_many) .next_step(fit, got$X, !is.na(got$estimate))
     for (k in diverged) {
-      ends <- tryCatch(
+      ends <- if (too_many) {
+        if (is.na(onward[k]) || abs(onward[k]) < 0.5) c(-Inf, Inf) else
+          if (onward[k] < 0) c(-Inf, NA_real_) else c(NA_real_, Inf)
+      } else tryCatch(
         .separated_profile(fit, colnames(got$X)[k], conf_level,
                            cutoff = crit^2, dispersion = disp, design = design),
         error = function(e) c(NA_real_, NA_real_))
       lo[k] <- ends[1L]
       hi[k] <- ends[2L]
     }
-    note <- sprintf(
+    note <- if (too_many) sprintf(
+      "%d rate ratios involve a cell with no events, so their intervals are open on that side (0 or Inf), or on both when neither cell has any. Finding the finite end of each refits the model many times, which is not done for more than %d of them, so that end is NA; collapse or drop the levels without events to get the others.",
+      length(diverged), as.integer(.max_profiled_coefficients)) else sprintf(
       "The rate ratio(s) for %s involve a cell with no events, so the interval is open on that side (0 or Inf). The finite end was found by profiling the likelihood directly, where a Wald interval would run from 0 to Inf%s%s.",
       paste(got$term[diverged], collapse = ", "),
       .unidentified_clause(got$term[diverged], lo[diverged], hi[diverged],
@@ -1274,6 +1290,21 @@ anova_count <- function(data, response, groups,
   tab <- tab[tab$term != "(Intercept)", , drop = FALSE]
   row.names(tab) <- NULL
   list(table = tab, note = note, bracketed = isTRUE(got$bracketed))
+}
+
+#' The change in each coefficient at the fit's next Newton step
+#' @param X a design matrix spanning the model's, whose coefficients are
+#'   wanted.
+#' @param ok its estimable columns.
+#' @noRd
+.next_step <- function(fit, X, ok) {
+  Xo <- stats::model.matrix(fit)
+  V <- stats::summary.glm(fit)$cov.unscaled
+  Xo <- Xo[, colnames(V), drop = FALSE]
+  eta <- Xo %*% (V %*% crossprod(Xo, as.vector(fit$weights) * as.vector(fit$residuals)))
+  out <- rep(NA_real_, ncol(X))
+  out[ok] <- qr.coef(qr(X[, ok, drop = FALSE]), drop(eta))
+  out
 }
 
 #' Map a fitted model's coefficients onto treatment coding

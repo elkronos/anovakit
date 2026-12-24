@@ -279,6 +279,7 @@ anova_glm <- function(data, response, groups,
   family <- .as_family(family)
   data <- .as_df(data)
   .check_name(response, "response")
+  if (!is.null(weights)) .check_name(weights, "weights")
   .check_names(groups, "groups")
   .check_columns(data, response, "Response column")
   .check_columns(data, groups, "Grouping column(s)")
@@ -524,6 +525,9 @@ anova_glm <- function(data, response, groups,
       "test_statistic = \"LR\" was requested for the %s family, which estimates its dispersion: car::Anova() divides each change in deviance by the estimated dispersion (%.3g) and refers it to a chi-square distribution as though that dispersion were known. That is a scaled-deviance chi-square rather than a likelihood-ratio test, and it is anti-conservative in small samples; the default F test allows for the estimated dispersion.",
       fam_name, .dispersion(model)))
   }
+  if (identical(test_statistic, "Wald") && is.null(rv$matrix)) {
+    notes <- c(notes, .wald_dispersion_note(model))
+  }
   # An F test on a Poisson or binomial fit gets its own note below, which
   # also says which covariance it uses.
   if (!is.null(rv$matrix) && !is.null(av$table) &&
@@ -681,7 +685,7 @@ anova_glm <- function(data, response, groups,
     ci_method <- "wald"
     notes <- c(notes, sprintf(
       "The model has %d coefficients and %s rows, and profiling the likelihood of each coefficient refits the model many times, so the coefficient intervals are Wald intervals; give ci_method = \"profile\" explicitly to profile them.",
-      n_coef, format(n_rows, big.mark = ",")))
+      n_coef, format(n_rows, big.mark = ",", decimal.mark = ".")))
   }
   ci <- .coef_intervals(model, conf_level = conf_level,
                         ci_method = if (is.null(rv$matrix)) ci_method else "wald",
@@ -717,7 +721,14 @@ anova_glm <- function(data, response, groups,
     .say(verbose, "Building plots.")
     added <- .add_cell(d, groups)
     if (is.numeric(d[[response]])) {
-      plot_list$box <- .plot_box(added$data, response, added$cell,
+      obs <- added$data
+      if (!is.null(freq_n) && freq_n <= 2e5) {
+        # each row of a frequency table stands for several observations
+        obs <- obs[rep(seq_len(nrow(obs)), round(obs[[weights]])), , drop = FALSE]
+      } else if (!is.null(freq_n)) {
+        notes <- c(notes, "The box plot shows one point per row of the frequency table, not per observation: the table stands for more than 200,000 observations.")
+      }
+      plot_list$box <- .plot_box(obs, response, added$cell,
                                  title = "Observed response by group",
                                  xlab = paste(groups, collapse = " : "))
     }
@@ -1046,7 +1057,7 @@ anova_glm <- function(data, response, groups,
   # Poisson model the attempt fails for every coefficient -- and gets its own
   # direct profile below, so it is left out here.
   diverged <- if (separated) {
-    ct$term[is.finite(ct$se) & ct$se > 10]
+    ct$term[.runaway_se(ct$se, model) | ct$term %in% .diverged_coefficients(model)]
   } else character(0)
   if (ci_method == "profile" && is.finite(crit) && is.null(vcov_matrix) &&
       .profile_is_wald_t(model)) {
@@ -1096,16 +1107,10 @@ anova_glm <- function(data, response, groups,
       disp <- if (.estimates_dispersion(model)) summary(model)$dispersion else 1
       b <- .separated_profile(model, tm, conf_level, cutoff = crit^2,
                               dispersion = disp)
-      # A profile that stays below the cutoff all the way out on the far side
-      # as well rules out no value there either: an intercept that is the mean
-      # of one cell's logit at -Inf and another's at +Inf (sum-to-zero coding)
-      # is not identified at all. That end is open too, not a failed search.
-      flat <- attr(b, "flat")
-      if (!is.null(flat)) {
-        b[is.na(b) & flat] <- c(-Inf, Inf)[is.na(b) & flat]
-      }
+      # Both sides are open for an intercept that is the mean of one cell's
+      # logit at -Inf and another's at +Inf (sum-to-zero coding), say.
       if (all(is.infinite(b))) both_open <- c(both_open, tm)
-      ci[tm, ] <- as.numeric(b)
+      ci[tm, ] <- b
       row_method[tm] <- "profile"
     }
     one_side <- setdiff(diverged, both_open)
@@ -1117,7 +1122,7 @@ anova_glm <- function(data, response, groups,
     }
     if (length(both_open) > 0L) {
       notes <- c(notes, sprintf(
-        "The estimate of %s has diverged (separation or a zero-count cell), and its likelihood profile never reaches the cutoff on either side (it stays flat as far as it was searched): the data rule out no value of it, so its interval is (-Inf, Inf).",
+        "The estimate of %s has diverged (separation or a zero-count cell), and its likelihood profile never reaches the cutoff on either side (it stays flat): the data rule out no value of it, so its interval is (-Inf, Inf).",
         paste(gsub("`", "", both_open, fixed = TRUE), collapse = ", ")))
     }
     open <- setdiff(open, diverged)

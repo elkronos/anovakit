@@ -252,7 +252,7 @@ anova_welch <- function(data, response, groups,
   prep <- .prepare_frame(data, c(response, groups), factors = groups,
                          keep_all = FALSE)
   d <- prep$data
-  notes <- prep$notes
+  notes <- c(prep$notes, .lost_cell_note(data, d, groups))
   .check_groups(d, groups, min_levels = 1L, min_n = 2L)
 
   added <- .add_cell(d, groups)
@@ -432,7 +432,7 @@ anova_welch <- function(data, response, groups,
     plot_list$box <- .plot_box(d, response, cell,
                                xlab = paste(groups, collapse = " : "))
     plot_list$qq <- .plot_qq(
-      .standardise_within(d[[response]], d[[cell]]),
+      .standardise_within(y_centred, d[[cell]]),
       title = "Normal Q-Q plot of within-group standardised deviations",
       subtitle = "(value - group mean) / group SD: each group on its own scale, as Welch's test allows")
   }

@@ -80,10 +80,14 @@
         "Estimated marginal means were not computed: the reference grid has more cells than emmeans allows by default.",
         "Raise the limit with emmeans::emm_options(rg.limit = ...) before calling, or set posthoc = FALSE and plots = FALSE.")))
     }
+    vars <- tryCatch(all.vars(stats::formula(fit)), error = function(e) NULL)
+    if ("pi" %in% vars) {
+      msg <- paste(msg, "(emmeans reads a column called `pi` as the number; rename it)")
+    }
     return(list(grid = NULL, note = sprintf(
       "Estimated marginal means could not be computed: %s", msg)))
   }
-  list(grid = grid, note = .said_note(got$said, "emmeans"))
+  list(grid = .unit_grid(grid, fit), note = .said_note(got$said, "emmeans"))
 }
 
 #' A model emmeans can build an estimability basis for
@@ -94,12 +98,10 @@
 #' singular vector, which fails ("infinite or missing values in 'x'") under R
 #' 4.6 when the model has more coefficients than rows (an incomplete crossed
 #' design whose interaction has many empty cells). The basis is the null
-#' space of the weighted model matrix, so it is computed here, from the
-#' eigenvectors of X'X (square and symmetric) belonging to its p - rank
-#' smallest eigenvalues, and handed to emmeans through the model's QR, which
-#' gets a class whose \code{nonest.basis()} method returns it. Nothing else
-#' about the fit changes, so every other computation is the one emmeans
-#' always does.
+#' space of the weighted model matrix, so it is computed here, from the fit's
+#' own QR, and handed to emmeans through the model's QR, which gets a class
+#' whose \code{nonest.basis()} method returns it. Nothing else about the fit
+#' changes, so every other computation is the one emmeans always does.
 #' @noRd
 .emm_ready <- function(fit) {
   q <- fit$qr
@@ -113,25 +115,97 @@
 }
 
 #' The null space of a model's weighted model matrix
+#'
+#' With the pivoted QR X P = Q (R11 R12; 0 0), the null space is spanned by the
+#' columns of P (-R11^-1 R12; I). Unlike the small eigenvectors of X'X, this
+#' does not square the differences in scale between the columns, so a covariate
+#' in very large or very small units is no obstacle.
+#' @param scale the basis is that of the matrix with its columns divided by
+#'   this.
 #' @return a p x (p - rank) matrix with orthonormal columns, rows in the order
 #'   of the coefficients, or \code{NULL}.
 #' @noRd
-.null_basis <- function(fit) {
+.null_basis <- function(fit, scale = NULL) {
+  q <- fit$qr
+  r <- fit$rank
+  p <- ncol(q$qr)
+  if (is.null(r) || r < 1L || r >= p || nrow(q$qr) < r) return(NULL)
+  one <- seq_len(r)
+  R <- q$qr[one, , drop = FALSE]
+  B <- tryCatch(backsolve(R[, one, drop = FALSE], R[, -one, drop = FALSE]),
+                error = function(e) NULL)
+  if (is.null(B) || !all(is.finite(B))) return(NULL)
+  nb <- matrix(0, p, p - r)
+  nb[q$pivot, ] <- rbind(-B, diag(p - r))
+  if (!is.null(scale)) nb <- nb * scale
+  # unit columns first, so that the rank decision in qr() is about direction
+  nb <- sweep(nb, 2L, sqrt(colSums(nb^2)), "/")
+  nb <- qr.Q(qr(nb))
+  rownames(nb) <- colnames(q$qr)[order(q$pivot)]
+  nb
+}
+
+#' The root mean square of each column of a fit's model matrix
+#' @return numeric, 1 for a column of zeros; \code{NULL} without a matrix.
+#' @noRd
+.column_size <- function(fit) {
   X <- tryCatch(stats::model.matrix(fit), error = function(e) NULL)
   if (is.null(X)) return(NULL)
-  w <- fit$weights
-  if (is.null(w)) w <- rep(1, nrow(X))
-  if (length(w) != nrow(X)) return(NULL)
-  keep <- w > 0
-  Xw <- X[keep, , drop = FALSE] * sqrt(w[keep])
-  p <- ncol(Xw)
-  r <- fit$rank
-  if (is.null(r) || r >= p) return(NULL)
-  e <- tryCatch(eigen(crossprod(Xw), symmetric = TRUE), error = function(e) NULL)
-  if (is.null(e)) return(NULL)
-  nb <- e$vectors[, (r + 1L):p, drop = FALSE]
-  rownames(nb) <- colnames(X)
-  nb
+  w <- if (inherits(fit, "glm")) fit$prior.weights else fit$weights
+  if (length(w) == nrow(X)) X <- X[w > 0, , drop = FALSE]
+  # by the largest entry first, so that squaring cannot under- or overflow
+  top <- apply(abs(X), 2L, max)
+  top[top == 0] <- 1
+  D <- top * sqrt(colMeans(sweep(X, 2L, top, "/")^2))
+  D[D == 0] <- 1
+  D
+}
+
+#' Which rows of a model matrix give an estimable mean under a fit
+#' @param X rows in the columns of the fit's own model matrix.
+#' @noRd
+.estimable_rows <- function(fit, X) {
+  if (!anyNA(stats::coef(fit))) return(rep(TRUE, nrow(X)))
+  D <- .column_size(fit)
+  nb <- if (is.null(D)) NULL else .null_basis(fit, scale = D)
+  if (is.null(nb)) return(rep(TRUE, nrow(X)))
+  X <- sweep(X, 2L, D, "/")
+  rowSums((X %*% nb)^2) < 1e-8 * rowSums(X^2)
+}
+
+#' Express a grid in coefficients of columns of unit size
+#'
+#' emmeans calls a linear function x'b estimable when the part of x in the
+#' null space is below 1e-8 of x'x. That depends on the units of the columns:
+#' a covariate held at 50000 swamps the 0/1 columns of an empty cell, whose
+#' mean is then reported although the data say nothing about it, and one
+#' measured in very small units loses its slopes. The same functions of the
+#' same model are therefore written for the model matrix with every column
+#' divided by its root mean square. Estimates and standard errors are
+#' unchanged; only aliased fits are touched, as nothing else is checked.
+#' @param grid an \code{emmGrid} built from \code{fit}.
+#' @noRd
+.unit_grid <- function(grid, fit) {
+  if (!inherits(fit, "lm") || inherits(fit, "mlm") || !is.qr(fit$qr)) return(grid)
+  co <- stats::coef(fit)
+  ok <- !is.na(co)
+  if (all(ok) || length(grid@bhat) != length(co) ||
+      ncol(grid@linfct) != length(co) || nrow(grid@V) != sum(ok)) {
+    return(grid)
+  }
+  D <- .column_size(fit)
+  if (is.null(D)) return(grid)
+  nb <- .null_basis(fit, scale = D)
+  if (is.null(nb)) return(grid)
+  # x'x has an absolute floor in emmeans' rule, which a slope per unit of a
+  # covariate in large units falls below, so the functions get unit size too.
+  size <- sqrt(max(rowSums(sweep(grid@linfct, 2L, D, "/")^2), na.rm = TRUE))
+  if (is.finite(size) && size > 0) D <- D * size
+  grid@linfct <- sweep(grid@linfct, 2L, D, "/")
+  grid@bhat <- grid@bhat * D
+  grid@V <- grid@V * outer(D[ok], D[ok])
+  grid@nbasis <- nb
+  grid
 }
 
 #' @exportS3Method estimability::nonest.basis
@@ -338,9 +412,20 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
     return(list(table = NULL, note = sprintf(
       "Pairwise comparisons could not be computed: %s", conditionMessage(ct))))
   }
+  # Scheffe's adjustment covers every combination of the comparisons made, so
+  # its rank is that of the estimable ones. emmeans would count the others too.
+  dots <- list()
+  if (identical(adjust, "scheffe")) {
+    est <- tryCatch(suppressWarnings(suppressMessages(stats::predict(ct))),
+                    error = function(e) NULL)
+    if (length(est) == nrow(ct@linfct) && anyNA(est) && !all(is.na(est))) {
+      dots$scheffe.rank <- qr(ct@linfct[!is.na(est), , drop = FALSE])$rank
+    }
+  }
   s <- tryCatch(
     suppressWarnings(suppressMessages(
-      summary(ct, infer = c(TRUE, TRUE), level = conf_level, adjust = adjust))),
+      do.call(summary, c(list(ct, infer = c(TRUE, TRUE), level = conf_level,
+                              adjust = adjust), dots)))),
     error = function(e) e)
   raw <- tryCatch(
     suppressWarnings(suppressMessages(
@@ -476,6 +561,7 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
                                                cov.keep = character(0)))
   rg <- got$value
   if (inherits(rg, "error") || !all(groups %in% names(rg@grid))) return(NULL)
+  rg <- .unit_grid(rg, model)
   p <- tryCatch(suppressWarnings(suppressMessages(stats::predict(rg))),
                 error = function(e) NULL)
   if (is.null(p) || length(p) != nrow(rg@grid)) return(NULL)
@@ -587,11 +673,12 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
         term_col))
     }
     k <- vapply(grids, function(gr) if (is.null(gr)) 0L else nrow(summary(gr)), integer(1))
-    n_comp <- sum(choose(k, 2L))
+    n_comp <- sum(vapply(groups, function(g) .n_estimable_pairs(grids[[g]], k[[g]]),
+                         numeric(1)))
     ph <- NULL
     if (!posthoc) {
       notes <- c(notes, .no_posthoc_note(n_comparisons = n_comp, each = n_each))
-    } else if (is.null(table)) {
+    } else if (all(k == 0L)) {
       notes <- c(notes, .no_emm_posthoc_note())
     } else if (n_comp * n_each > max_comparisons) {
       notes <- c(notes, .too_many_note(n_comp * n_each, max_comparisons, n_each))
@@ -698,6 +785,27 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
        per_factor = FALSE)
 }
 
+#' How many pairwise comparisons of a grid's means are estimable
+#'
+#' Two means that are not estimable can still have an estimable difference, so
+#' with such means the differences themselves are checked.
+#' @noRd
+.n_estimable_pairs <- function(grid, k) {
+  if (is.null(grid) || k < 2L) return(0)
+  est <- tryCatch(suppressWarnings(suppressMessages(stats::predict(grid))),
+                  error = function(e) NULL)
+  nb <- grid@nbasis
+  if (is.null(est) || !anyNA(est) || !is.matrix(nb) || anyNA(nb) ||
+      nrow(grid@linfct) != k || k > 1000L) {
+    return(choose(k, 2L))
+  }
+  # Differences are estimable between means with the same undetermined part.
+  L <- grid@linfct
+  L[is.na(L)] <- 0
+  d2 <- as.matrix(stats::dist(L %*% nb))^2
+  sum(d2[upper.tri(d2)] < 1e-8 * mean(rowSums(L^2)))
+}
+
 #' Drop the comparisons emmeans marks as non-estimable
 #'
 #' A comparison between a non-estimable mean and another is usually
@@ -743,12 +851,12 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
 #'   \code{NULL}, the grids being under \code{$univariate[[response]]}.
 #' @noRd
 .too_many_note <- function(n, limit, each = 1L) {
-  fmt <- function(x) format(x, scientific = FALSE, big.mark = ",")
+  fmt <- function(x) format(x, scientific = FALSE, big.mark = ",", decimal.mark = ".")
   sprintf("Pairwise comparisons were skipped: there would be %s%s, more than the %s this function computes by default (the time and memory emmeans needs grow with the fourth power of the number of cells). Compare a subset with emmeans::contrast() on %s, or set posthoc = FALSE.",
           fmt(n),
           if (each > 1) sprintf(" (%s for each of the %d responses)",
                                 fmt(n / each), as.integer(each)) else "",
-          format(limit, big.mark = ","),
+          format(limit, big.mark = ",", decimal.mark = "."),
           if (each > 1) "$univariate[[response]]$emmeans_object" else "$emmeans_object")
 }
 
@@ -863,7 +971,7 @@ nonest.basis.anovakit_qr <- function(x, ...) attr(x, "anovakit_nbasis")
   if (freq_weights) {
     notes <- c(notes, sprintf(
       "The robust covariance (%s) treats each of the %s observations the frequency weights represent as a unit, as it would on the data expanded to one row per observation; computed row by row it would count each row as one unit with an inflated score, and overstate the standard errors.",
-      vcov_type, format(sum(w), big.mark = ",", scientific = FALSE)))
+      vcov_type, format(sum(w), big.mark = ",", decimal.mark = ".", scientific = FALSE)))
   } else if (!is.null(w) && any(w != 1)) {
     notes <- c(notes, "Robust standard errors treat each row as one independent unit, which is right for sampling or precision weights and for a row that is one binomial observation of several trials. If the weights instead count identical observations, expand the data to one row per observation first.")
   }

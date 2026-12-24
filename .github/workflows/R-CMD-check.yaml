@@ -1,3 +1,5 @@
+# The check that decides whether a change can be merged. macOS and R-devel run in
+# R-CMD-check-extra.yaml, so that a wait for one of them does not hold this up.
 on:
   push:
     branches: [main, master]
@@ -6,9 +8,16 @@ on:
 
 name: R-CMD-check
 
+# A new push to a pull request replaces the run of the one before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   R-CMD-check:
     runs-on: ${{ matrix.config.os }}
+    # A normal run takes 5 to 9 minutes; a hung one is stopped here.
+    timeout-minutes: 30
 
     name: ${{ matrix.config.os }} (${{ matrix.config.r }})
 
@@ -16,9 +25,7 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - {os: macos-latest,   r: 'release'}
           - {os: windows-latest, r: 'release'}
-          - {os: ubuntu-latest,  r: 'devel', http-user-agent: 'release'}
           - {os: ubuntu-latest,  r: 'release'}
           - {os: ubuntu-latest,  r: 'oldrel-1'}
 

@@ -30,6 +30,13 @@
     .stopf("Column name(s) containing a backtick cannot be used in a model formula: %s. Rename the column.",
            paste(x[bad], collapse = ", "))
   }
+  # Inside backticks R still reads a backslash as the start of an escape, so
+  # the parsed name would differ from the column's, or not parse at all.
+  bad <- grepl("\\", x, fixed = TRUE)
+  if (any(bad)) {
+    .stopf("Column name(s) containing a backslash cannot be used in a model formula: %s. Rename the column.",
+           paste(x[bad], collapse = ", "))
+  }
   paste0("`", x, "`")
 }
 
@@ -160,6 +167,12 @@
 #' per row only when it has one column: that one is dropped to a vector, and
 #' a wider one is refused, since the analysis would otherwise index its
 #' 2n values as if they were n rows.
+#'
+#' A \code{haven_labelled} column (an SPSS, Stata or SAS import) has methods
+#' only while haven is loaded; without them, vctrs refuses arithmetic on it.
+#' Its codes are used as they are, whether or not haven is loaded, and the
+#' values an SPSS file declares missing become \code{NA}. A \code{POSIXlt}
+#' column is a list of date parts, and is converted to \code{POSIXct}.
 #' @param data a plain data.frame.
 #' @param roles named list; each element is the column name(s) playing one
 #'   role, and its name (\code{"Response"}, \code{"Covariate"}, ...) is how the
@@ -181,6 +194,12 @@
         x <- if (is.data.frame(x)) x[[1L]] else
           if (is.object(x)) x[, 1L] else as.vector(x)
       }
+      if (inherits(x, "haven_labelled")) x <- .unlabel(x)
+      if (inherits(x, "POSIXlt")) x <- as.POSIXct(x)
+      if (is.list(x)) {
+        .stopf("%s `%s` is a list column; supply a column with one value per row.",
+               r, col)
+      }
       if (inherits(x, "integer64")) {
         if (!isNamespaceLoaded("bit64")) {
           .stopf("%s `%s` is of class integer64, but the bit64 package is not loaded, so its values cannot be read. Load bit64, or convert the column with as.numeric().",
@@ -198,6 +217,19 @@
     }
   }
   data
+}
+
+#' The plain codes of a haven_labelled vector
+#' @noRd
+.unlabel <- function(x) {
+  na_values <- attr(x, "na_values", exact = TRUE)
+  na_range <- attr(x, "na_range", exact = TRUE)
+  attributes(x) <- NULL
+  if (!is.null(na_values)) x[x %in% na_values] <- NA
+  if (length(na_range) == 2L) {
+    x[!is.na(x) & x >= na_range[1L] & x <= na_range[2L]] <- NA
+  }
+  x
 }
 
 #' Generate a column name that does not collide with existing ones
@@ -349,6 +381,36 @@
     }
   }
   notes
+}
+
+#' Name the cells of several grouping columns that lost every row
+#'
+#' Where the cells are the groups compared (\code{\link{anova_welch}},
+#' \code{\link{anova_kw}}), a cell can disappear although each of its levels
+#' survives in other cells, which \code{.lost_level_notes()} does not see.
+#' @param before the rows before dropping.
+#' @param after the prepared rows.
+#' @param groups grouping columns.
+#' @return a note, or \code{character(0)}.
+#' @noRd
+.lost_cell_note <- function(before, after, groups) {
+  if (length(groups) < 2L || nrow(after) == nrow(before)) return(character(0))
+  labels <- lapply(groups, function(g) {
+    v <- before[[g]]
+    lab <- as.character(if (is.factor(v)) v else .as_group_factor(v, g))
+    # a level lost altogether has its own note
+    lab[!lab %in% levels(after[[g]])] <- NA_character_
+    lab
+  })
+  ok <- stats::complete.cases(as.data.frame(labels, col.names = seq_along(labels)))
+  key <- function(cols) do.call(paste, c(unname(cols), sep = " : "))
+  had <- unique(key(lapply(labels, `[`, ok)))
+  lost <- setdiff(had, key(lapply(after[groups], as.character)))
+  if (length(lost) == 0L) return(character(0))
+  sprintf("%s %s had no complete rows, so %s dropped from the analysis.",
+          if (length(lost) == 1L) "Cell" else "Cells",
+          .abbrev(sprintf("\"%s\"", lost)),
+          if (length(lost) == 1L) "it was" else "they were")
 }
 
 #' Turn a grouping column into a factor whose levels are its distinct values
@@ -687,6 +749,13 @@
       seen <- c(seen, col)
       owner <- c(owner, r)
     }
+  }
+  # R expands `.` in a formula to every other column, backticks or not, and
+  # reads ..1, ..2 as elements of `...`.
+  special <- grep("^[.]$|^[.][.][.]$|^[.][.][0-9]+$", seen, value = TRUE)
+  if (length(special) > 0L) {
+    .stopf("Column name(s) %s have a special meaning in R formulas and cannot be used. Rename the column.",
+           paste(sprintf("`%s`", special), collapse = ", "))
   }
   reserved <- intersect(seen, c("Residuals", "(Intercept)"))
   if (length(reserved) > 0L) {

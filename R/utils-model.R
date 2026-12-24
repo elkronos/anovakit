@@ -51,7 +51,22 @@
   if (!is.null(test_statistic)) args$test.statistic <- test_statistic
   # A covariance for the coefficients rescales with them (by k^2), so Wald
   # tests built from it are unchanged by the rescaling too.
-  if (!is.null(vcov_matrix)) args$vcov. <- vcov_matrix * k^2
+  if (!is.null(vcov_matrix)) {
+    args$vcov. <- vcov_matrix * k^2
+  }
+  if (identical(test_statistic, "Wald") && inherits(mod, "glm") && type == "II") {
+    # car cannot test a model with aliased coefficients from vcov(mod), whose
+    # rows for them are NA. Given a reduced covariance it does, but takes every
+    # estimated coefficient of a term as its hypothesis: with one factor
+    # confounded with another, one of them also carries the other factor.
+    # Diverged coefficients can upset its degrees of freedom as well.
+    if (anyNA(stats::coef(mod)) || length(.check_separation(mod)) > 0L) {
+      raw <- .wald_type2(mod, vcov_matrix)
+      if (!is.null(raw)) {
+        return(list(table = .tidy_anova(raw, type), raw = raw, note = character(0)))
+      }
+    }
+  }
   args <- c(args, list(...))
   # car emits "Note: model has aliased coefficients" through message(), which
   # suppressWarnings() does not catch. The package promises not to write to the
@@ -74,6 +89,58 @@
   }
   list(table = .tidy_anova(raw, type), raw = raw,
        note = .said_note(said, "car::Anova()"))
+}
+
+#' Type II Wald tests of a GLM from its estimable hypotheses
+#'
+#' Leaving a set of terms out of a model restricts its linear predictor to the
+#' columns that remain. That restriction, written on the estimated
+#' coefficients, is the hypothesis tested here, on as many degrees of freedom
+#' as the rank falls by; which coefficient happens to be the aliased one does
+#' not matter. A term's Type II statistic is that of leaving out the term and
+#' the terms that contain it, less that of leaving out only the latter. With
+#' every coefficient estimable this is what \code{car::Anova()} computes.
+#' @return an \code{anova} table, or \code{NULL} when it cannot be computed.
+#' @noRd
+.wald_type2 <- function(model, vcov_matrix = NULL) {
+  tryCatch({
+    X <- stats::model.matrix(model)
+    asg <- attr(X, "assign")
+    pw <- model$prior.weights
+    if (length(pw) == nrow(X)) X <- X[pw > 0, , drop = FALSE]
+    X <- unique(X)
+    b <- stats::coef(model)
+    ok <- !is.na(b)
+    b <- b[ok]
+    V <- if (is.null(vcov_matrix)) stats::vcov(model, complete = FALSE) else vcov_matrix
+    if (!all(names(b) %in% colnames(V))) return(NULL)
+    V <- V[names(b), names(b), drop = FALSE]
+    Xe <- X[, ok, drop = FALSE]
+    fac <- attr(stats::terms(model), "factors") > 0
+    labs <- colnames(fac)
+    wald <- function(out) {
+      if (length(out) == 0L) return(c(0, 0))
+      q <- qr(X[, !asg %in% out, drop = FALSE])
+      df <- model$rank - q$rank
+      if (df < 1) return(c(0, 0))
+      L <- t(svd(qr.resid(q, Xe), nu = 0L)$v[, seq_len(df), drop = FALSE])
+      Lb <- L %*% b
+      c(sum(Lb * solve(L %*% V %*% t(L), Lb, tol = 0)), df)
+    }
+    rows <- vapply(seq_along(labs), function(t) {
+      above <- setdiff(which(vapply(seq_along(labs), function(u)
+        all(fac[fac[, t], u]), logical(1))), t)
+      wald(c(t, above)) - wald(above)
+    }, numeric(2))
+    df <- rows[2L, ]
+    chisq <- ifelse(df > 0, pmax(rows[1L, ], 0), NA_real_)
+    if (any(df > 0 & !is.finite(chisq))) return(NULL)
+    structure(
+      data.frame(Df = df, Chisq = chisq,
+                 p = stats::pchisq(chisq, df, lower.tail = FALSE)),
+      names = c("Df", "Chisq", "Pr(>Chisq)"), row.names = labs,
+      class = c("anova", "data.frame"))
+  }, error = function(e) NULL)
 }
 
 #' Fall back to Type II tests when Type III ones are undefined
@@ -221,11 +288,22 @@
     "^Contrasts set to contr\\.sum",   # afex, on every between-subjects fit
     "^Setting contrasts",              # afex, older versions
     "^NOTE: Results may be misleading due to involvement in interactions",
-    "^Note: D\\.f\\. calculations"
+    "^Note: D\\.f\\. calculations",
+    # car, for levels such as "18-25": about a printout nobody asked for
+    "coefficients in the hypothesis include.*arithmetic operators in their names"
   ), collapse = "|")
   said <- said[!grepl(boring, said)]
   if (length(said) == 0L) return(character(0))
   sprintf("%s reported: %s", who, paste(said, collapse = " / "))
+}
+
+#' The note for a Wald chi-square test with an estimated dispersion
+#' @noRd
+.wald_dispersion_note <- function(model) {
+  if (!.estimates_dispersion(model)) return(character(0))
+  sprintf(
+    "The Wald test in $anova divides by the estimated dispersion (%.3g) and refers the result to a chi-square distribution as though that dispersion were known, which is anti-conservative in small samples; test_statistic = \"F\" allows for the estimated dispersion.",
+    .dispersion(model))
 }
 
 #' Turn a car::Anova or stats::anova table into a consistent data frame
@@ -746,7 +824,24 @@
       call$control <- .env_ref(env, "control_used")
     }
   }
-  eval(call, env)
+  fit <- eval(call, env)
+  if (is.null(family) || !is.null(control) || !inherits(fit, "glm")) return(fit)
+  # glm() stops when the deviance changes by less than 1e-8 of its size. With
+  # a large deviance (large counts, or a large frequency table) that is met
+  # while a cell with no events is still on its way to zero, with a standard
+  # error small enough to look like an estimate. The fit is then continued to
+  # the change a small data set would be held to.
+  dev <- fit$deviance
+  if (isTRUE(fit$converged) && isTRUE(dev > 1e3) &&
+      grepl("^(quasi)?(binomial|poisson)$|^Negative Binomial", stats::family(fit)$family) &&
+      length(.check_separation(fit)) > 0L) {
+    env$control_used <- stats::glm.control(epsilon = max(1e-14, 1e-6 / dev),
+                                           maxit = 100L)
+    call$control <- .env_ref(env, "control_used")
+    again <- tryCatch(suppressWarnings(eval(call, env)), error = function(e) NULL)
+    if (isTRUE(again$converged)) fit <- again
+  }
+  fit
 }
 
 #' A binomial family that starts its iterations from the overall proportion
