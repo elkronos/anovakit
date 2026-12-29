@@ -1,6 +1,7 @@
 # anovakit
 
 <!-- badges: start -->
+[![CRAN status](https://www.r-pkg.org/badges/version/anovakit)](https://CRAN.R-project.org/package=anovakit)
 [![R-CMD-check](https://github.com/elkronos/anovakit/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/elkronos/anovakit/actions/workflows/R-CMD-check.yaml)
 [![pkgdown](https://github.com/elkronos/anovakit/actions/workflows/pkgdown.yaml/badge.svg)](https://github.com/elkronos/anovakit/actions/workflows/pkgdown.yaml)
 <!-- badges: end -->
@@ -14,6 +15,12 @@ needs, reports effect sizes, marginal means and pairwise comparisons, builds
 decision it made for you.
 
 ## Installation
+
+```r
+install.packages("anovakit")
+```
+
+For the development version:
 
 ```r
 # install.packages("remotes")
