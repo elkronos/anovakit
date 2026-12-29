@@ -12,6 +12,13 @@ records in `$notes` every decision it made for you.
 
 ``` r
 
+install.packages("anovakit")
+```
+
+For the development version:
+
+``` r
+
 # install.packages("remotes")
 remotes::install_github("elkronos/anovakit", build_vignettes = TRUE)
 ```

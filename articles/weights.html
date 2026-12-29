@@ -21,7 +21,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">anovakit</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.1.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -555,7 +555,7 @@ heteroscedasticity-consistent (sandwich) covariance from the sandwich
 package, which does not rely on the family’s variance function or on
 equal residual variances. HC0 is White’s estimator; HC1 to HC4 refine it
 for small samples, HC1 by a degrees-of-freedom factor and HC2 to HC4 by
-each row’s leverage. HC3, the default of <code><a href="https://zeileis.codeberg.page/sandwich/reference/vcovHC.html" class="external-link">sandwich::vcovHC()</a></code>
+each row’s leverage. HC3, the default of <code><a href="https://rdrr.io/pkg/sandwich/man/vcovHC.html" class="external-link">sandwich::vcovHC()</a></code>
 and the type used throughout this guide, is the usual choice for small
 or unbalanced groups.</p>
 <p>The robust covariance does not reach every table:</p>
@@ -705,7 +705,7 @@ without covariates, <code><a href="../reference/anova_welch.html">anova_welch()<
 </h3>
 <p>With frequency weights the sandwich is computed per observation, as
 it would be on the data expanded to one row per observation.
-<code><a href="https://zeileis.codeberg.page/sandwich/reference/vcovHC.html" class="external-link">sandwich::vcovHC()</a></code> applied to the weighted rows directly
+<code><a href="https://rdrr.io/pkg/sandwich/man/vcovHC.html" class="external-link">sandwich::vcovHC()</a></code> applied to the weighted rows directly
 would count each row as one unit with an inflated score, and overstate
 the standard errors:</p>
 <div class="sourceCode" id="cb20"><pre class="downlit sourceCode r">
@@ -715,7 +715,7 @@ the standard errors:</p>
 <span><span class="va">appl_hc3</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/anova_bin.html">anova_bin</a></span><span class="op">(</span><span class="va">applicants</span>, <span class="st">"Admit"</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"Gender"</span>, <span class="st">"Dept"</span><span class="op">)</span>,</span>
 <span>                      success <span class="op">=</span> <span class="st">"Admitted"</span>, vcov_type <span class="op">=</span> <span class="st">"HC3"</span>,</span>
 <span>                      plots <span class="op">=</span> <span class="cn">FALSE</span><span class="op">)</span></span>
-<span><span class="va">naive</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu">sandwich</span><span class="fu">::</span><span class="fu"><a href="https://zeileis.codeberg.page/sandwich/reference/vcovHC.html" class="external-link">vcovHC</a></span><span class="op">(</span><span class="va">from_table</span><span class="op">$</span><span class="va">model</span>, type <span class="op">=</span> <span class="st">"HC3"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="op">-</span><span class="fl">1</span><span class="op">]</span></span>
+<span><span class="va">naive</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu">sandwich</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/pkg/sandwich/man/vcovHC.html" class="external-link">vcovHC</a></span><span class="op">(</span><span class="va">from_table</span><span class="op">$</span><span class="va">model</span>, type <span class="op">=</span> <span class="st">"HC3"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span><span class="op">[</span><span class="op">-</span><span class="fl">1</span><span class="op">]</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>comparison <span class="op">=</span> <span class="va">table_hc3</span><span class="op">$</span><span class="va">effect_sizes</span><span class="op">$</span><span class="va">comparison</span>,</span>
 <span>           model_based <span class="op">=</span> <span class="va">from_table</span><span class="op">$</span><span class="va">effect_sizes</span><span class="op">$</span><span class="va">se_log_or</span>,</span>
 <span>           hc3_table <span class="op">=</span> <span class="va">table_hc3</span><span class="op">$</span><span class="va">effect_sizes</span><span class="op">$</span><span class="va">se_log_or</span>,</span>
@@ -731,7 +731,7 @@ the standard errors:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/grep.html" class="external-link">grep</a></span><span class="op">(</span><span class="st">"frequency weights represent"</span>, <span class="va">table_hc3</span><span class="op">$</span><span class="va">notes</span>, value <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt; [1] "The robust covariance (HC3) treats each of the 4,526 observations the frequency weights represent as a unit, as it would on the data expanded to one row per observation; computed row by row it would count each row as one unit with an inflated score, and overstate the standard errors."</span></span></code></pre></div>
 <p>The HC3 standard errors from the table and from one row per applicant
-are the same. <code><a href="https://zeileis.codeberg.page/sandwich/reference/vcovHC.html" class="external-link">sandwich::vcovHC()</a></code> on the table is wrong by a
+are the same. <code><a href="https://rdrr.io/pkg/sandwich/man/vcovHC.html" class="external-link">sandwich::vcovHC()</a></code> on the table is wrong by a
 factor of 17 to 34.</p>
 <p>With any other weights (sampling weights, precision weights, trials)
 the robust covariance treats each row as one independent unit, and

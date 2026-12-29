@@ -491,9 +491,9 @@ family’s variance function or on equal residual variances. HC0 is
 White’s estimator; HC1 to HC4 refine it for small samples, HC1 by a
 degrees-of-freedom factor and HC2 to HC4 by each row’s leverage. HC3,
 the default of
-[`sandwich::vcovHC()`](https://zeileis.codeberg.page/sandwich/reference/vcovHC.html)
-and the type used throughout this guide, is the usual choice for small
-or unbalanced groups.
+[`sandwich::vcovHC()`](https://rdrr.io/pkg/sandwich/man/vcovHC.html) and
+the type used throughout this guide, is the usual choice for small or
+unbalanced groups.
 
 The robust covariance does not reach every table:
 
@@ -602,7 +602,7 @@ is better calibrated.
 
 With frequency weights the sandwich is computed per observation, as it
 would be on the data expanded to one row per observation.
-[`sandwich::vcovHC()`](https://zeileis.codeberg.page/sandwich/reference/vcovHC.html)
+[`sandwich::vcovHC()`](https://rdrr.io/pkg/sandwich/man/vcovHC.html)
 applied to the weighted rows directly would count each row as one unit
 with an inflated score, and overstate the standard errors:
 
@@ -633,8 +633,8 @@ grep("frequency weights represent", table_hc3$notes, value = TRUE)
 
 The HC3 standard errors from the table and from one row per applicant
 are the same.
-[`sandwich::vcovHC()`](https://zeileis.codeberg.page/sandwich/reference/vcovHC.html)
-on the table is wrong by a factor of 17 to 34.
+[`sandwich::vcovHC()`](https://rdrr.io/pkg/sandwich/man/vcovHC.html) on
+the table is wrong by a factor of 17 to 34.
 
 With any other weights (sampling weights, precision weights, trials) the
 robust covariance treats each row as one independent unit, and `$notes`

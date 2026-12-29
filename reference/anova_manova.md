@@ -236,9 +236,11 @@ a formula. If you want a transformed response, create the column first.
 
 Mardia, K. V. (1970). Measures of multivariate skewness and kurtosis
 with applications. *Biometrika*, 57(3), 519-530.
+[doi:10.1093/biomet/57.3.519](https://doi.org/10.1093/biomet/57.3.519)
 
 Box, G. E. P. (1949). A general distribution theory for a class of
 likelihood criteria. *Biometrika*, 36(3/4), 317-346.
+[doi:10.1093/biomet/36.3-4.317](https://doi.org/10.1093/biomet/36.3-4.317)
 
 ## See also
 

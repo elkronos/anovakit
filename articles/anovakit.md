@@ -10,8 +10,7 @@ with the same `$notes`, `$emmeans`, `$posthoc` and
 
 ``` r
 
-# install.packages("remotes")
-remotes::install_github("elkronos/anovakit", build_vignettes = TRUE)
+install.packages("anovakit")
 ```
 
 ``` r
