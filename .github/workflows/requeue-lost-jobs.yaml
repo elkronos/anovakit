@@ -1,0 +1,53 @@
+# Queues a job again when GitHub had no machine to run it on.
+#
+# When no runner is free for about 15 minutes (macOS mostly), GitHub drops the
+# job: it ends as "cancelled" without having run, and the run counts as failed.
+# Nothing was tested, so the job is queued again, up to 10 times in all.
+#
+# Only that case is repeated. A job that ran and failed or timed out, and a run
+# cancelled by a person or by a newer push, are left as they are.
+on:
+  workflow_run:
+    workflows: [R-CMD-check, R-CMD-check-extra, pkgdown]
+    types: [completed]
+
+name: requeue-lost-jobs
+
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  requeue:
+    if: >-
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.run_attempt < 10
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Queue the jobs that never got a machine again
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          lost=0
+          other=0
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100" --jq \
+            '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .id')
+          for id in $jobs; do
+            said=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+            if grep -q "not acquired by Runner" <<< "$said"; then
+              lost=$((lost + 1))
+            else
+              other=$((other + 1))
+            fi
+          done
+          echo "$lost job(s) never got a machine, $other ended another way"
+          # Re-running takes every unsuccessful job of the run, so a real
+          # failure beside a lost job is left standing for someone to look at.
+          if [ "$lost" -gt 0 ] && [ "$other" -eq 0 ]; then
+            gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
+            echo "Queued again"
+          fi
