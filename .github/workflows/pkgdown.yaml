@@ -19,24 +19,30 @@ jobs:
   pkgdown:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Only one deployment at a time
+    # A new push to a pull request replaces its older build. Every push to main
+    # has a build of its own: in a shared queue GitHub cancels the one that waits.
     concurrency:
-      group: pkgdown-${{ github.event.pull_request.number || 'deploy' }}
+      group: pkgdown-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
     permissions:
       contents: write
+    # The limits on the set-up steps end a stalled download, which
+    # retry-lost-jobs.yaml then starts again.
     steps:
       - uses: actions/checkout@v5
 
       - uses: r-lib/actions/setup-pandoc@v2
+        timeout-minutes: 5
 
       - uses: r-lib/actions/setup-r@v2
+        timeout-minutes: 10
         with:
           use-public-rspm: true
 
       - uses: r-lib/actions/setup-r-dependencies@v2
+        timeout-minutes: 15
         with:
           extra-packages: any::pkgdown, local::.
           needs: website
@@ -45,8 +51,21 @@ jobs:
         run: pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
         shell: Rscript {0}
 
+      # An older build that finishes last must not replace a newer site.
+      - name: Is this the newest commit?
+        id: newest
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "The build of $head deploys the site"
+          fi
+
       - name: Deploy to GitHub pages
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.newest.outputs.superseded != 'true'
         uses: JamesIves/github-pages-deploy-action@v4.5.0
         with:
           clean: false

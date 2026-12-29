@@ -1,9 +1,11 @@
 # Starts a run again when GitHub had no machine for a job, gave it one that never
-# started, or lost it half-way.
+# started, or lost it half-way, or when installing R and the packages failed or
+# stalled.
 #
-# Such a job says nothing about the package. Any other failure, a time-out of a
-# job that had started, and a run cancelled by a person or by a newer push are
-# left alone, and so is a run in which even one job ended that way.
+# Such a job never got to check the package. (If the package itself keeps the
+# set-up from working, the last attempt still fails.) A failure or time-out of the
+# check, and a run cancelled by a person or by a newer push, are left alone, and so
+# is a run in which even one job ended that way.
 #
 # This runs from the default branch and never checks out code.
 on:
@@ -41,15 +43,18 @@ jobs:
           SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           retry_run() {
-            local run=$1 attempt=$2 jobs id steps unfinished said now
+            local run=$1 attempt=$2 jobs id steps unfinished checked said now
             jobs=$(gh api "repos/$REPO/actions/runs/$run/attempts/$attempt/jobs?per_page=100" --jq \
               '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
                | [.id, (.steps | length),
                   (any(.steps[]; .status == "in_progress") and
-                   all(.steps[]; .conclusion == null or .conclusion == "success" or .conclusion == "skipped"))]
+                   all(.steps[]; .conclusion == null or .conclusion == "success" or .conclusion == "skipped")),
+                  (any(.steps[]; .name | test("check-r-package|^Build site")) and
+                   all(.steps[] | select(.name | test("^Run .*check-r-package|^Build site"));
+                       .conclusion == null or .conclusion == "skipped") | not)]
                | @tsv')
             [ -n "$jobs" ] || return 0
-            while read -r id steps unfinished; do
+            while read -r id steps unfinished checked; do
               said=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq \
                 '.[] | select(.annotation_level == "failure") | .message')
               if [ "$steps" = 0 ] && grep -q "not acquired by Runner" <<< "$said"; then
@@ -60,6 +65,8 @@ jobs:
               elif [ "$unfinished" = true ] &&
                    grep -q "^The hosted runner lost communication with the server" <<< "$said"; then
                 echo "Job $id lost its machine"
+              elif [ "$checked" = false ] && ! grep -Eqi "cancell?ed by|cancell?ing since" <<< "$said"; then
+                echo "Job $id did not get through its set-up"
               else
                 echo "Job $id ended by itself or was cancelled: run $run is left alone"
                 return 0
