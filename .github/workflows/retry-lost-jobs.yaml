@@ -1,8 +1,9 @@
-# Starts a run again when GitHub had no machine for a job, or lost it half-way.
+# Starts a run again when GitHub had no machine for a job, gave it one that never
+# started, or lost it half-way.
 #
-# Such a job says nothing about the package. Any other failure, a time-out and a
-# run cancelled by a person or by a newer push are left alone, and so is a run
-# in which even one job ended that way.
+# Such a job says nothing about the package. Any other failure, a time-out of a
+# job that had started, and a run cancelled by a person or by a newer push are
+# left alone, and so is a run in which even one job ended that way.
 #
 # This runs from the default branch and never checks out code.
 on:
@@ -53,6 +54,9 @@ jobs:
                 '.[] | select(.annotation_level == "failure") | .message')
               if [ "$steps" = 0 ] && grep -q "not acquired by Runner" <<< "$said"; then
                 echo "Job $id never got a machine"
+              elif [ "$steps" = 0 ] && grep -q "exceeded the maximum execution time" <<< "$said"; then
+                # Even "Set up job" is a step, so nothing of ours has run.
+                echo "Job $id got a machine that never started"
               elif [ "$unfinished" = true ] &&
                    grep -q "^The hosted runner lost communication with the server" <<< "$said"; then
                 echo "Job $id lost its machine"

@@ -20,8 +20,9 @@ jobs:
     # Intel Mac first; retry-lost-jobs.yaml starts a run that got no machine
     # again, and every second attempt asks for Apple silicon.
     runs-on: ${{ contains(fromJSON('["2", "4", "6", "8", "10"]'), github.run_attempt) && 'macos-latest' || matrix.config.os }}
-    # A normal run takes 4 to 15 minutes; a hung one is stopped here.
-    timeout-minutes: 45
+    # A normal run takes 4 to 15 minutes; a hung one is stopped here. (GitHub
+    # ends a job whose machine never started 10 minutes after this limit.)
+    timeout-minutes: 30
 
     name: macOS (${{ matrix.config.r }})
 
