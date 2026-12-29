@@ -1,14 +1,12 @@
-# macOS, whose runners can be scarce, and R-devel, whose packages are often built
-# from source. Informative, not a condition for merging: a job that waits, is
-# cancelled or times out here leaves R-CMD-check as it is. A failure that comes
-# from the package still shows red and is worth a fix.
+# In its own workflow, so that a run that got no Mac can start again at once,
+# whatever Linux and Windows are doing.
 on:
   push:
     branches: [main, master]
   pull_request:
     branches: [main, master]
 
-name: R-CMD-check-extra
+name: R-CMD-check-macos
 
 # A new push to a pull request replaces the run of the one before it.
 concurrency:
@@ -16,19 +14,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  R-CMD-check-extra:
-    runs-on: ${{ matrix.config.os }}
-    # A normal run takes 4 to 22 minutes; a hung one is stopped here.
+  R-CMD-check:
+    # GitHub's Apple silicon Macs (macos-latest) run out at busy times, and a job
+    # that waits 15 minutes for one is ended with nothing run. So this asks for an
+    # Intel Mac first; retry-lost-jobs.yaml starts a run that got no machine
+    # again, and every second attempt asks for Apple silicon.
+    runs-on: ${{ contains(fromJSON('["2", "4", "6", "8", "10"]'), github.run_attempt) && 'macos-latest' || matrix.config.os }}
+    # A normal run takes 4 to 15 minutes; a hung one is stopped here.
     timeout-minutes: 45
 
-    name: ${{ matrix.config.os }} (${{ matrix.config.r }})
+    name: macOS (${{ matrix.config.r }})
 
     strategy:
       fail-fast: false
       matrix:
         config:
-          - {os: macos-latest,   r: 'release'}
-          - {os: ubuntu-latest,  r: 'devel', http-user-agent: 'release'}
+          - {os: macos-26-intel, r: 'release'}
 
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -37,7 +38,7 @@ jobs:
       NOT_CRAN: true
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: r-lib/actions/setup-pandoc@v2
 

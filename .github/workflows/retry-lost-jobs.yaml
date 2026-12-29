@@ -1,0 +1,86 @@
+# Starts a run again when GitHub had no machine for a job, or lost it half-way.
+#
+# Such a job says nothing about the package. Any other failure, a time-out and a
+# run cancelled by a person or by a newer push are left alone, and so is a run
+# in which even one job ended that way.
+#
+# This runs from the default branch and never checks out code.
+on:
+  workflow_run:
+    workflows: [R-CMD-check, R-CMD-check-macos, pkgdown]
+    types: [completed]
+  # Also picks up missed events and longer outages, on the latest commit of main.
+  schedule:
+    - cron: '17,47 * * * *'
+
+name: retry-lost-jobs
+
+permissions:
+  actions: write
+  checks: read
+  pull-requests: read
+
+jobs:
+  retry:
+    if: >-
+      github.event_name == 'schedule' ||
+      (contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion) &&
+      github.event.workflow_run.run_attempt < 5)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start lost jobs again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SOURCE_EVENT: ${{ github.event.workflow_run.event }}
+          SOURCE_PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          retry_run() {
+            local run=$1 attempt=$2 jobs id steps unfinished said now
+            jobs=$(gh api "repos/$REPO/actions/runs/$run/attempts/$attempt/jobs?per_page=100" --jq \
+              '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+               | [.id, (.steps | length),
+                  (any(.steps[]; .status == "in_progress") and
+                   all(.steps[]; .conclusion == null or .conclusion == "success" or .conclusion == "skipped"))]
+               | @tsv')
+            [ -n "$jobs" ] || return 0
+            while read -r id steps unfinished; do
+              said=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq \
+                '.[] | select(.annotation_level == "failure") | .message')
+              if [ "$steps" = 0 ] && grep -q "not acquired by Runner" <<< "$said"; then
+                echo "Job $id never got a machine"
+              elif [ "$unfinished" = true ] &&
+                   grep -q "^The hosted runner lost communication with the server" <<< "$said"; then
+                echo "Job $id lost its machine"
+              else
+                echo "Job $id ended by itself or was cancelled: run $run is left alone"
+                return 0
+              fi
+            done <<< "$jobs"
+            # Someone may have started it again already.
+            now=$(gh api "repos/$REPO/actions/runs/$run" --jq '"\(.status):\(.run_attempt)"')
+            [ "$now" = "completed:$attempt" ] || return 0
+            # An outdated commit of a pull request would cancel the newer checks.
+            if [ "$SOURCE_EVENT" = pull_request ]; then
+              [ -n "$SOURCE_PR" ] || return 0
+              now=$(gh api "repos/$REPO/pulls/$SOURCE_PR" --jq 'select(.state == "open") | .head.sha')
+              [ "$now" = "$SOURCE_SHA" ] || return 0
+            fi
+            gh api -X POST "repos/$REPO/actions/runs/$run/rerun-failed-jobs" --silent
+            echo "Run $run started again"
+          }
+
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            retry_run "$RUN" "$ATTEMPT"
+            exit
+          fi
+          for workflow in R-CMD-check R-CMD-check-macos pkgdown; do
+            latest=$(gh api "repos/$REPO/actions/workflows/$workflow.yaml/runs?branch=$GITHUB_REF_NAME&head_sha=$GITHUB_SHA&per_page=1" --jq \
+              '.workflow_runs[] | select((.conclusion == "failure" or .conclusion == "cancelled")
+                and .event != "pull_request" and .run_attempt < 10) | "\(.id) \(.run_attempt)"')
+            if [ -n "$latest" ]; then retry_run $latest; fi
+          done
