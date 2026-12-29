@@ -1,31 +1,27 @@
 ## Submission
 
-This is a first submission.
+This is an update of anovakit from 0.1.0 to 0.1.1. It is a bug-fix release: some
+analyses with empty cells, groups without events, confounded factors or very
+large response values gave wrong p-values or intervals (see NEWS.md), which is
+why it follows the first release (2026-12-09) closely. No argument or result
+column has been renamed or removed.
 
 ## Test environments
 
 * GitHub Actions: macOS (release), Windows (release), Ubuntu (devel, release,
   oldrel-1)
-* local: macOS, aarch64-apple-darwin, R 4.6.1
 * local: Ubuntu 24.04, x86_64-pc-linux-gnu, R 4.3.3; also with
   `_R_CHECK_DEPENDS_ONLY_=true`, so that no suggested package is available
-* win-builder: R-devel and R-release
-* macOS builder: R-release
 
 ## R CMD check results
 
-0 errors | 0 warnings | 1 note
+0 errors | 0 warnings | 0 notes
 
-```
-* checking CRAN incoming feasibility ... NOTE
-Maintainer: 'Justin Chase <jchase.msu@gmail.com>'
+The CRAN checks of 0.1.0 are OK on every platform.
 
-New submission
-```
+## Reverse dependencies
 
-If the note also lists possibly misspelled words in DESCRIPTION, these are the
-surnames of the authors of the cited methods (Kruskal, Wallis, Dunn,
-Greenhouse, Geisser, Huynh, Feldt, Mardia), each given with a DOI.
+There are none.
 
 ## Notes for the reviewer
 

@@ -26,8 +26,7 @@ The other six functions return the same kind of object, with the same
 ## Installation
 
 ```{r install, eval = FALSE}
-# install.packages("remotes")
-remotes::install_github("elkronos/anovakit", build_vignettes = TRUE)
+install.packages("anovakit")
 ```
 
 ```{r library}

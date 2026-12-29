@@ -1,6 +1,6 @@
 Package: anovakit
 Title: ANOVA Workflows with Assumption Checks and Effect Sizes
-Version: 0.1.0
+Version: 0.1.1
 Authors@R: person("Justin", "Chase", email = "jchase.msu@gmail.com",
                   role = c("aut", "cre"))
 Description: Provides a consistent set of wrappers around the analysis of
